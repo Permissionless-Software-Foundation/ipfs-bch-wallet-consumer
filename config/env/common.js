@@ -25,12 +25,32 @@ const ipfsCoordName = process.env.COORD_NAME
   ? process.env.COORD_NAME
   : 'ipfs-bch-wallet-service'
 
+// Price to pin 1MB of content to the PSFFPP network, in satoshis.
+// PS010 v2 pins are paid for with a BCH payment TX, so this is BCH pricing (no
+// PSF tokens). The rate is operator-configured so the /price/psffpp endpoint
+// never has to make an outbound call to answer a price request. The default
+// matches the Cash Box deployment rate used by psf-bch-api.
+const DEFAULT_SATS_PER_MB = 5084
+const parsedSatsPerMb = Number(process.env.SATS_PER_MB)
+const satsPerMb =
+  Number.isFinite(parsedSatsPerMb) && parsedSatsPerMb > 0
+    ? Math.floor(parsedSatsPerMb)
+    : DEFAULT_SATS_PER_MB
+
 export default {
   // Configure TCP port.
   port: process.env.PORT || 5015,
 
   // Password for HTML UI that displays logs.
   logPass: 'test',
+
+  // BEGIN PSFFPP CONFIGURATION
+
+  // Price, in satoshis, to pin 1MB of content to the PSFFPP pinning network.
+  // Set with the SATS_PER_MB environment variable.
+  satsPerMb,
+
+  // END PSFFPP CONFIGURATION
 
   // Email server settings if nodemailer email notifications are used.
   emailServer: process.env.EMAILSERVER

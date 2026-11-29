@@ -31,7 +31,7 @@ class PriceRESTControllerLib {
     // Bind 'this' object to all subfunctions
     this.getUSD = this.getUSD.bind(this)
     this.getXecPrice = this.getXecPrice.bind(this)
-    this.getPsffppWritePrice = this.getPsffppWritePrice.bind(this)
+    this.getPsffppSatsPerMb = this.getPsffppSatsPerMb.bind(this)
   }
 
   /**
@@ -92,17 +92,31 @@ class PriceRESTControllerLib {
     }
   }
 
-  // Get the write price in PSF tokens to pin 1MB to the PSFFPP.
-  // TODO: Add API docs.
-  // curl -X GET http://localhost:5015/price/psffpp
-  async getPsffppWritePrice (ctx) {
+  /**
+   * @api {get} /price/psffpp Get the BCH pin price for the PSFFPP
+   * @apiPermission public
+   * @apiName GetPsffppSatsPerMb
+   * @apiGroup Price
+   * @apiDescription Get the price to pin 1MB of content to the PSFFPP pinning
+   * network on IPFS, denominated in satoshis per megabyte.
+   *
+   * **Breaking change:** this endpoint used to return the on-chain PSF-token
+   * write price as `{ psfPrice }`. It now returns the BCH pin price as
+   * `{ satsPerMb }`. PSF tokens are no longer involved in PSFFPP pricing.
+   *
+   * @apiExample Example usage:
+   * curl -X GET "http://localhost:5015/price/psffpp" -H "accept: application/json"
+   *
+   * @apiSuccess {Number} satsPerMb The price in satoshis to pin 1MB to PSFFPP
+   */
+  async getPsffppSatsPerMb (ctx) {
     try {
-      const psfPrice = await this.useCases.ipfs.getWritePrice()
+      const satsPerMb = await this.useCases.ipfs.getPsffppSatsPerMb()
 
-      ctx.body = { psfPrice }
+      ctx.body = { satsPerMb }
     } catch (err) {
       // Write out error to error log.
-      wlogger.error('Error in GET /price/getPsffppWritePrice', err)
+      wlogger.error('Error in GET /price/psffpp', err)
 
       this.handleError(ctx, err)
     }

@@ -92,10 +92,10 @@ describe('#Price-REST-Router', () => {
       assert.isTrue(spy.calledOnce)
     })
   })
-  describe('#getPsffppWritePrice', () => {
+  describe('#getPsffppSatsPerMb', () => {
     it('should route to controller', async () => {
-      const spy = sandbox.stub(uut.priceRESTController, 'getPsffppWritePrice').resolves(true)
-      await uut.getPsffppWritePrice()
+      const spy = sandbox.stub(uut.priceRESTController, 'getPsffppSatsPerMb').resolves(true)
+      await uut.getPsffppSatsPerMb()
       assert.isTrue(spy.calledOnce)
     })
   })

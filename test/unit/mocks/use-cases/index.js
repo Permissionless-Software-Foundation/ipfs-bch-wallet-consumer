@@ -96,8 +96,8 @@ class IpfsUseCaseMock {
     return {}
   }
 
-  async getWritePrice() {
-    return 1.00
+  async getPsffppSatsPerMb() {
+    return 5084
   }
 }
 

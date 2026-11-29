@@ -363,6 +363,10 @@ class IpfsRESTControllerLib {
    * @apiGroup REST IPFS
    * @apiDescription Process pin claim.
    *
+   * `proofOfBurnTxid` keeps its historical name but, per PS010 v2, holds the
+   * BCH payment txid that paid for the pin. The field name is the
+   * ipfs-file-pin-service wire key and is unchanged.
+   *
    * @apiExample Example usage:
    * curl -H "Content-Type: application/json" -X POST -d '{ "proofOfBurnTxid": "be4b63156c93f58ed311d403d9f756deda9abbc81d0fef8fbe5d769538b4261c", "cid": "bafybeied3zdwdiro7fqytyha2yfband4lwcrtozmf6shynylt3kexh26dq", "claimTxid": "c71e2f2cdf8658d90c61ac6183b8ffeeb359779807b317386044705d8352f0f2", "filename": "mutable-67ccefcca67097473e78ca10.json", "address": "bitcoincash:qqs2wrahl6azn9qdyrmp9ygeejqvzr8ruv7e9m30fr" }' http://localhost:5001/ipfs/pin-claim   *
    */
