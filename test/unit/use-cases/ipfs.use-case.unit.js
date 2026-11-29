@@ -124,6 +124,7 @@ describe('#ipfs-use-cases', () => {
         assert.fail('Unexpected code path')
       } catch (error) {
         assert.include(error.message, 'SATS_PER_MB')
+        assert.equal(error.status, 500)
       }
     })
     it('should fail closed if the configured price is not a positive number', async () => {

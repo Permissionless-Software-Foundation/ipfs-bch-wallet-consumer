@@ -167,13 +167,16 @@ class IpfsUseCases {
       const satsPerMb = this.config.satsPerMb
 
       // Fail closed. A missing or nonsensical rate would quote an unpayable
-      // pin, so throw rather than return a bad price.
+      // pin, so throw rather than return a bad price. This is a configuration
+      // error (server side), not a bad client request, so it is a 500.
       if (
         typeof satsPerMb !== 'number' ||
         !Number.isFinite(satsPerMb) ||
         satsPerMb <= 0
       ) {
-        throw new Error('SATS_PER_MB is not configured with a usable value.')
+        const err = new Error('SATS_PER_MB is not configured with a usable value.')
+        err.status = 500
+        throw err
       }
 
       this.currentSatsPerMb = satsPerMb

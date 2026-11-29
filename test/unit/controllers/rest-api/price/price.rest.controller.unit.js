@@ -154,5 +154,18 @@ describe('#PRICE-REST-Controller', () => {
         assert.include(err.message, 'test error')
       }
     })
+    it('should surface a bad SATS_PER_MB configuration as a 500', async () => {
+      const configErr = new Error('SATS_PER_MB is not configured with a usable value.')
+      configErr.status = 500
+
+      try {
+        sandbox.stub(uut.useCases.ipfs, 'getPsffppSatsPerMb').rejects(configErr)
+        await uut.getPsffppSatsPerMb(ctx)
+        assert.fail('Unexpected result')
+      } catch (err) {
+        assert.equal(err.status, 500)
+        assert.include(err.message, 'SATS_PER_MB')
+      }
+    })
   })
 })
