@@ -81,40 +81,60 @@ describe('#ipfs-use-cases', () => {
       }
     })
   })
-  describe('#getWritePrice', () => {
-    it('should get price', async () => {
-      const result = await uut.getWritePrice()
-      assert.isNumber(result)
-    })
-    it('should handle undefined psffpp instance', async () => {
-      uut.psffpp = null
-      const result = await uut.getWritePrice()
-      assert.isNumber(result)
-    })
-    it('should re-instantiate psffpp instance', async () => {
-      const psffppMock = {}
-      uut.psffpp = psffppMock
-      const lastWritePriceUpdate = new Date()
-      lastWritePriceUpdate.setHours(lastWritePriceUpdate.getHours() - 10)
-      uut.lastWritePriceUpdate = lastWritePriceUpdate.getTime()
-      const result = await uut.getWritePrice()
-      assert.isNumber(result)
-      assert.notEqual(uut.lastWritePriceUpdate, lastWritePriceUpdate.getTime())
-      assert.notEqual(uut.psffpp, psffppMock)
-    })
+  describe('#getPsffppSatsPerMb', () => {
+    it('should return the configured BCH pin price', async () => {
+      uut.config = { satsPerMb: 5084 }
 
-    it('should handle error ', async () => {
+      const result = await uut.getPsffppSatsPerMb()
+
+      assert.equal(result, 5084)
+      assert.equal(uut.currentSatsPerMb, 5084)
+      assert.isNumber(uut.lastPriceUpdate)
+    })
+    it('should serve the cached price within the six-hour window', async () => {
+      uut.config = { satsPerMb: 5084 }
+      await uut.getPsffppSatsPerMb()
+
+      // A change to the rate is not picked up until the cache expires.
+      uut.config.satsPerMb = 9999
+      const result = await uut.getPsffppSatsPerMb()
+
+      assert.equal(result, 5084)
+    })
+    it('should refresh the price after six hours', async () => {
+      uut.config = { satsPerMb: 5084 }
+      await uut.getPsffppSatsPerMb()
+
+      const tenHoursAgo = new Date()
+      tenHoursAgo.setHours(tenHoursAgo.getHours() - 10)
+      uut.lastPriceUpdate = tenHoursAgo.getTime()
+      uut.config.satsPerMb = 9999
+
+      const result = await uut.getPsffppSatsPerMb()
+
+      assert.equal(result, 9999)
+      assert.equal(uut.currentSatsPerMb, 9999)
+    })
+    it('should fail closed if the configured price is missing', async () => {
       try {
-        uut.lastWritePriceUpdate = new Date().getTime()
-        uut.psffpp = {
-          getMcWritePrice: () => {
-            throw new Error('test error')
-          }
-        }
-        await uut.getWritePrice()
+        uut.config = {}
+
+        await uut.getPsffppSatsPerMb()
+
         assert.fail('Unexpected code path')
       } catch (error) {
-        assert.include(error.message, 'test error')
+        assert.include(error.message, 'SATS_PER_MB')
+      }
+    })
+    it('should fail closed if the configured price is not a positive number', async () => {
+      try {
+        uut.config = { satsPerMb: 0 }
+
+        await uut.getPsffppSatsPerMb()
+
+        assert.fail('Unexpected code path')
+      } catch (error) {
+        assert.include(error.message, 'SATS_PER_MB')
       }
     })
   })

@@ -136,17 +136,18 @@ describe('#PRICE-REST-Controller', () => {
       assert.equal(ctx.response.body.usd, 1.00)
     })
   })
-  describe('#getPsffppWritePrice', () => {
+  describe('#getPsffppSatsPerMb', () => {
     it('should return 200 status on success', async () => {
-      sandbox.stub(uut.useCases.ipfs, 'getWritePrice').resolves(1.00)
-      await uut.getPsffppWritePrice(ctx)
+      sandbox.stub(uut.useCases.ipfs, 'getPsffppSatsPerMb').resolves(5084)
+      await uut.getPsffppSatsPerMb(ctx)
       assert.equal(ctx.status, 200)
-      assert.equal(ctx.response.body.psfPrice, 1.00)
+      assert.equal(ctx.response.body.satsPerMb, 5084)
+      assert.notProperty(ctx.response.body, 'psfPrice')
     })
     it('should return 422 status on arbitrary biz logic error', async () => {
       try {
-        sandbox.stub(uut.useCases.ipfs, 'getWritePrice').rejects(new Error('test error'))
-        await uut.getPsffppWritePrice(ctx)
+        sandbox.stub(uut.useCases.ipfs, 'getPsffppSatsPerMb').rejects(new Error('test error'))
+        await uut.getPsffppSatsPerMb(ctx)
         assert.fail('Unexpected result')
       } catch (err) {
         assert.equal(err.status, 422)

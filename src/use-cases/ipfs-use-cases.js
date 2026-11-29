@@ -8,12 +8,11 @@
 // import RetryQueue from '@chris.troutner/retry-queue'
 // import { exporter } from 'ipfs-unixfs-exporter'
 import { Duplex } from 'stream'
-import PSFFPP from 'psffpp'
 import { CID } from 'multiformats'
 
 // Local libraries
 // import PinEntity from '../entities/pin.js'
-// import config from '../../config/index.js'
+import config from '../../config/index.js'
 
 // const PSF_TOKEN_ID = '38e97c5d7d3585a2cbf3f9580c82ca33985f9cb0845d4dcce220cb709f9538b0'
 
@@ -28,19 +27,20 @@ class IpfsUseCases {
     }
 
     // Encapsulate dependencies
-    this.psffpp = null // placeholder
+    this.config = localConfig.config || config
     this.CID = CID
 
     // Bind 'this' object to all class subfunctions.
     this.downloadCid = this.downloadCid.bind(this)
     // this.downloadCid2 = this.downloadCid2.bind(this)
-    this.getWritePrice = this.getWritePrice.bind(this)
+    this.getPsffppSatsPerMb = this.getPsffppSatsPerMb.bind(this)
     this.getCidMetadata = this.getCidMetadata.bind(this)
     this.cid2json = this.cid2json.bind(this)
     this.pinClaim = this.pinClaim.bind(this)
 
     // State
-    this.lastWritePriceUpdate = null // Used to periodically update write price.
+    this.currentSatsPerMb = null // Cached PSFFPP pin price, in sats per MB.
+    this.lastPriceUpdate = null // Used to periodically refresh the pin price.
   }
 
   // Download a pinned file, given its CID.
@@ -134,40 +134,54 @@ class IpfsUseCases {
     }
   }
 
-  // Get the price (in PSF tokens) to pin 1MB to the PSFFPP network. This price
-  // is set on-chain by the PSF Minting Council. PSFoundation.cash
-  async getWritePrice (inObj = {}) {
+  // Get the BCH price, in satoshis per megabyte, to pin 1MB of content to the
+  // PSFFPP network.
+  //
+  // PS010 v2 (the BCH payment model) retired PSF-token pricing: a pin is paid
+  // for by a BCH payment TX, so there is no on-chain PSF write price left to
+  // look up. This replaces the deprecated psffpp getMcWritePrice() lookup.
+  //
+  // The rate is operator-configured (SATS_PER_MB, default 5084 sats/MB) and
+  // served straight from config, mirroring the /price/psffpp endpoint in
+  // psf-bch-api: answering a price request never needs an outbound call.
+  //
+  // psffpp 1.4.1 exports requiredSatsBCH({ fileSizeBytes, satsPerMb }), but it
+  // is not a price source. It takes satsPerMb (plus a file size) as *input*
+  // and returns the total claim cost. A quote endpoint has no file size, so
+  // that helper can not replace the config read here.
+  async getPsffppSatsPerMb (inObj = {}) {
     try {
-      const wallet = this.adapters.wallet.bchWallet
-      // console.log('getWritePrice() wallet: ', wallet)
-
-      // Instantiate the psffpp library if it hasn't already been.
-      // Dev Note: Important to only instantiate once, since the write price
-      // is cached by the psffpp library. Instantiating only once improves
-      // performance of price lookup.
-      if (!this.psffpp) {
-        this.psffpp = new PSFFPP({ wallet })
-
-        const now = new Date()
-        this.lastWritePriceUpdate = now.getTime()
-      }
-
-      // Periodically re-validate the write-price (by re-instantiating the
-      // PSFFPP library) in case it's changed.
       const now = new Date()
       const sixHours = 1000 * 60 * 60 * 6
 
-      if (this.lastWritePriceUpdate + sixHours < now.getTime()) {
-        this.psffpp = new PSFFPP({ wallet })
-
-        this.lastWritePriceUpdate = now.getTime()
+      // The six-hour refresh cadence is retained from the deprecated
+      // getMcWritePrice() path: the configured rate is re-read periodically
+      // instead of being captured once at startup.
+      if (
+        this.currentSatsPerMb !== null &&
+        this.lastPriceUpdate + sixHours > now.getTime()
+      ) {
+        return this.currentSatsPerMb
       }
 
-      const writePrice = await this.psffpp.getMcWritePrice()
+      const satsPerMb = this.config.satsPerMb
 
-      return writePrice
+      // Fail closed. A missing or nonsensical rate would quote an unpayable
+      // pin, so throw rather than return a bad price.
+      if (
+        typeof satsPerMb !== 'number' ||
+        !Number.isFinite(satsPerMb) ||
+        satsPerMb <= 0
+      ) {
+        throw new Error('SATS_PER_MB is not configured with a usable value.')
+      }
+
+      this.currentSatsPerMb = satsPerMb
+      this.lastPriceUpdate = now.getTime()
+
+      return satsPerMb
     } catch (err) {
-      console.error('Error in use-cases/ipfs-use-cases.js/getWritePrice()')
+      console.error('Error in use-cases/ipfs-use-cases.js/getPsffppSatsPerMb()')
       throw err
     }
   }
