@@ -224,6 +224,38 @@ describe('#IPFS-Files', () => {
       })
       assert.equal(result.success, true)
     })
+    it('should relay the BCH payment txid under the pin-service wire key proofOfBurnTxid', async () => {
+      uut.ipfs.ipfsCoordAdapter.state.selectedIpfsFileProvider = mockData.peers[0]
+
+      const sendStub = sandbox
+        .stub(uut.ipfs.ipfsCoordAdapter.ipfsCoord.useCases.peer, 'sendPrivateMessage')
+        .resolves()
+      sandbox.stub(uut, 'waitForRPCResponse').resolves({ success: true })
+
+      // PS010 v2: this is the BCH payment txid that paid for the pin. The
+      // pin-service kept `proofOfBurnTxid` as its wire key, so the relay must
+      // not rename it.
+      const bchPaymentTxid = 'be4b63156c93f58ed311d403d9f756deda9abbc81d0fef8fbe5d769538b4261c'
+
+      await uut.pinClaim({
+        proofOfBurnTxid: bchPaymentTxid,
+        cid: 'bafybeied3zdwdiro7fqytyha2yfband4lwcrtozmf6shynylt3kexh26dq',
+        claimTxid: 'c71e2f2cdf8658d90c61ac6183b8ffeeb359779807b317386044705d8352f0f2',
+        filename: 'mutable-67ccefcca67097473e78ca10.json',
+        address: 'bitcoincash:qqs2wrahl6azn9qdyrmp9ygeejqvzr8ruv7e9m30fr'
+      })
+
+      assert.isTrue(sendStub.calledOnce)
+
+      // The second argument is the JSON-RPC command, as a string.
+      const rpcCmd = JSON.parse(sendStub.firstCall.args[1])
+
+      assert.equal(rpcCmd.method, 'file-pin')
+      assert.equal(rpcCmd.params.endpoint, 'pinClaim')
+      assert.equal(rpcCmd.params.proofOfBurnTxid, bchPaymentTxid)
+      // Guard against a well-meaning rename to `paymentTxid`.
+      assert.notProperty(rpcCmd.params, 'paymentTxid')
+    })
     it('should handle error if no provider is selected', async () => {
       try {
         uut.ipfs.ipfsCoordAdapter.state.selectedIpfsFileProvider = null

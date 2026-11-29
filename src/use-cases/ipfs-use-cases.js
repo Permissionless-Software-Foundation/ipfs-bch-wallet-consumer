@@ -299,6 +299,9 @@ class IpfsUseCases {
     }
   }
 
+  // Relay a Pin Claim to the selected ipfs-file-pin-service. The payload passes
+  // through untouched: `proofOfBurnTxid` is the pin-service wire key and, per
+  // PS010 v2, holds the BCH payment txid for the pin.
   async pinClaim (inObj = {}) {
     try {
       // Throw an error if ipfs-bch-wallet-consumer can not communicate with the ipfs-file-pin-service.

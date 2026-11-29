@@ -284,6 +284,13 @@ class IpfsFilesAdapter {
     }
   }
 
+  // Relay a Pin Claim to the selected ipfs-file-pin-service over the IPFS
+  // JSON-RPC.
+  //
+  // PS010 v2 changed the *meaning* of `proofOfBurnTxid` to "the BCH payment
+  // txid that paid for this pin", but the pin-service kept the historical
+  // wire key (see its entities/pin.js). Do not rename it here: the service
+  // still validates and stores the incoming field as `proofOfBurnTxid`.
   async pinClaim (inObj = {}) {
     try {
       // Throw an error if this IPFS node has not yet made a connection to a
@@ -298,6 +305,8 @@ class IpfsFilesAdapter {
 
       const rpcData = {
         endpoint: 'pinClaim',
+        // Unchanged wire key. Per PS010 v2 this holds the BCH payment txid,
+        // not a PSF-token proof-of-burn txid.
         proofOfBurnTxid,
         cid,
         claimTxid,
