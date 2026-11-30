@@ -78,6 +78,40 @@ class RateLimit {
       throw error
     }
   }
+
+  // Koa middleware adapter for public REST routes. Reuses the same limiter,
+  // store and options as the JSON-RPC limiter, but operates on a real Koa
+  // context. Returns false when the request was rate limited (ctx already
+  // carries the 429 response), true when the caller may proceed.
+  async httpLimiter (ctx) {
+    try {
+      if (!ctx || !ctx.request) {
+        throw new Error('ctx.request is required')
+      }
+
+      let passed = false
+
+      try {
+        await this.rateLimit(ctx, async () => {
+          passed = true
+        })
+      } catch (error) {
+        // The JSON-RPC onLimitReached() throws a 429 error. For HTTP, answer
+        // with a normal 429 response instead of bubbling to the error handler.
+        if (error.status === 429) {
+          ctx.status = 429
+          ctx.body = { message: error.message }
+          return false
+        }
+        throw error
+      }
+
+      return passed
+    } catch (error) {
+      console.error('Error in rate-limit.js/httpLimiter()')
+      throw error
+    }
+  }
 }
 
 export default RateLimit

@@ -310,10 +310,21 @@ class IpfsUseCases {
       // Throw an error if ipfs-bch-wallet-consumer can not communicate with the ipfs-file-pin-service.
       const metadata = await this.adapters.ipfsFiles.pinClaim(inObj)
 
-      return {
+      // Pass the pin-service verdict through instead of dropping it. The
+      // controller needs `status`/`details` to answer a rejection with a
+      // non-2xx HTTP status.
+      const outObj = {
         success: metadata.success,
         message: metadata.message
       }
+      if (metadata.details !== undefined) {
+        outObj.details = metadata.details
+      }
+      if (metadata.status !== undefined) {
+        outObj.status = metadata.status
+      }
+
+      return outObj
     } catch (err) {
       console.error('Error in ipfs-use-cases.js/pinClaim(): ', err)
       throw err

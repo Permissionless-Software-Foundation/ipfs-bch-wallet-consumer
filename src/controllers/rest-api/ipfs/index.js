@@ -8,6 +8,7 @@ import Router from 'koa-router'
 // Local libraries.
 import IPFSRESTControllerLib from './controller.js'
 import Validators from '../middleware/validators.js'
+import RateLimit from '../../json-rpc/rate-limit.js'
 
 // let _this
 
@@ -36,6 +37,14 @@ class IpfsRouter {
     this.ipfsRESTController = new IPFSRESTControllerLib(dependencies)
     this.validators = new Validators()
 
+    // Public pin-claim relay: each accepted call costs the pin-service a 3s
+    // sleep and two chain fetches. Limit it per IP address.
+    this.pinClaimRateLimit = { interval: { min: 1 }, max: 10, prefixKey: 'pin-claim' }
+    this.rateLimit = new RateLimit(this.pinClaimRateLimit)
+
+    // Bind 'this' object to subfunctions used directly as route handlers.
+    this.pinClaim = this.pinClaim.bind(this)
+
     // Instantiate the router and set the base route.
     const baseUrl = '/ipfs'
     this.router = new Router({ prefix: baseUrl })
@@ -62,10 +71,22 @@ class IpfsRouter {
     this.router.get('/file-info/:cid', this.ipfsRESTController.getFileInfo)
     this.router.get('/pins/:page', this.ipfsRESTController.getPins)
     this.router.get('/cid2json/:cid', this.ipfsRESTController.cid2json)
-    this.router.post('/pin-claim', this.ipfsRESTController.pinClaim)
+    this.router.post('/pin-claim', this.pinClaim)
     // Attach the Controller routes to the Koa app.
     app.use(this.router.routes())
     app.use(this.router.allowedMethods())
+  }
+
+  // Public /ipfs/pin-claim route: rate limit and validate the body before
+  // relaying to the pin-service.
+  async pinClaim (ctx, next) {
+    const allowed = await this.rateLimit.httpLimiter(ctx)
+    if (!allowed) return false
+
+    await this.validators.ensurePinClaim(ctx)
+
+    await this.ipfsRESTController.pinClaim(ctx, next)
+    return true
   }
 }
 

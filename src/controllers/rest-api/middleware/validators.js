@@ -19,6 +19,7 @@ import User from '../../../adapters/localdb/models/users.js'
 import config from '../../../../config/index.js'
 import jwt from 'jsonwebtoken'
 import wlogger from '../../../adapters/wlogger.js'
+import { validatePinClaimBody } from './pin-claim-validation.js'
 
 let _this
 
@@ -170,6 +171,29 @@ class Validators {
       // console.log('Error in ensureTargetUserOrAdmin(): ', error)
       ctx.status = 401
       ctx.throw(401, error.message)
+    }
+  }
+
+  // Validate the body of a public /ipfs/pin-claim request. This runs before
+  // the request is relayed to the pin-service, which sleeps three seconds and
+  // does two chain fetches for every call it receives.
+  async ensurePinClaim (ctx) {
+    try {
+      if (!ctx || !ctx.request) {
+        throw new Error('ctx.request is required')
+      }
+
+      validatePinClaimBody(ctx.request.body)
+
+      return true
+    } catch (error) {
+      const status = error.status || 422
+
+      // If no Koa context was supplied there is nothing to write the error to.
+      if (!ctx) throw error
+
+      ctx.status = status
+      ctx.throw(status, error.message)
     }
   }
 
