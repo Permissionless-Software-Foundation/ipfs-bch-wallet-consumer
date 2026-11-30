@@ -291,6 +291,34 @@ describe('#ipfs-use-cases', () => {
       assert.property(result, 'message')
     })
 
+    it('should pass status and details through from the adapter (C-2)', async () => {
+      sandbox.stub(uut.adapters.ipfsFiles, 'pinClaim').resolves({
+        success: false,
+        status: 422,
+        message: 'Payment rejected',
+        details: 'F4: Payment TX could not be fetched from the blockchain.'
+      })
+
+      const result = await uut.pinClaim({ proofOfBurnTxid: 'txid' })
+
+      assert.isFalse(result.success)
+      assert.equal(result.status, 422)
+      assert.equal(result.message, 'Payment rejected')
+      assert.include(result.details, 'F4:')
+    })
+
+    it('should omit details and status when the adapter did not supply them', async () => {
+      sandbox.stub(uut.adapters.ipfsFiles, 'pinClaim').resolves({
+        success: true,
+        message: 'Pin claimed'
+      })
+
+      const result = await uut.pinClaim()
+
+      assert.notProperty(result, 'details')
+      assert.notProperty(result, 'status')
+    })
+
     it('should handle error ', async () => {
       try {
         sandbox.stub(uut.adapters.ipfsFiles, 'pinClaim').throws(new Error('test error'))

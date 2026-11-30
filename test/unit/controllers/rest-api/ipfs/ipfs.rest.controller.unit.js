@@ -465,11 +465,19 @@ describe('#IPFS REST API', () => {
     })
   })
   describe('#pinClaim', () => {
+    const validBody = () => ({
+      proofOfBurnTxid: 'be4b63156c93f58ed311d403d9f756deda9abbc81d0fef8fbe5d769538b4261c',
+      cid: 'bafybeied3zdwdiro7fqytyha2yfband4lwcrtozmf6shynylt3kexh26dq',
+      claimTxid: 'c71e2f2cdf8658d90c61ac6183b8ffeeb359779807b317386044705d8352f0f2',
+      filename: 'mutable-67ccefcca67097473e78ca10.json',
+      address: 'bitcoincash:qqs2wrahl6azn9qdyrmp9ygeejqvzr8ruv7e9m30fr'
+    })
+
     it('should return 422 status on biz logic error', async () => {
       try {
         sandbox.stub(uut.useCases.ipfs, 'pinClaim').throws(new Error('test error'))
 
-        ctx.request.body = {}
+        ctx.request.body = validBody()
 
         await uut.pinClaim(ctx)
 
@@ -482,13 +490,169 @@ describe('#IPFS REST API', () => {
 
     it('should return 200 status on success', async () => {
       // Mock dependencies
-      sandbox.stub(uut.useCases.ipfs, 'pinClaim').resolves({ success: true })
+      sandbox.stub(uut.useCases.ipfs, 'pinClaim').resolves({
+        success: true,
+        message: 'Pinned new file'
+      })
 
-      ctx.request.body = {}
+      ctx.request.body = validBody()
 
       await uut.pinClaim(ctx)
 
+      assert.equal(ctx.status, 200)
       assert.isTrue(ctx.body.success)
+      assert.equal(ctx.body.message, 'Pinned new file')
+    })
+
+    it('should pass the pin-service details through to the caller', async () => {
+      sandbox.stub(uut.useCases.ipfs, 'pinClaim').resolves({
+        success: true,
+        message: 'Pinned new file',
+        details: 'Pinned new file with CID: test'
+      })
+
+      ctx.request.body = validBody()
+
+      await uut.pinClaim(ctx)
+
+      assert.equal(ctx.status, 200)
+      assert.equal(ctx.body.details, 'Pinned new file with CID: test')
+    })
+
+    it('should translate F2/F4/F6/F8 rejections to HTTP 422', async () => {
+      const stub = sandbox.stub(uut.useCases.ipfs, 'pinClaim').resolves({ success: true })
+
+      for (const code of ['F2', 'F4', 'F6', 'F8']) {
+        stub.resolves({
+          success: false,
+          status: 422,
+          message: 'Payment rejected',
+          details: `${code}: Payment validation failed.`
+        })
+
+        ctx.request.body = validBody()
+
+        await uut.pinClaim(ctx)
+
+        assert.equal(ctx.status, 422)
+        assert.isFalse(ctx.body.success)
+        assert.equal(ctx.body.message, 'Payment rejected')
+        assert.include(ctx.body.details, `${code}:`)
+      }
+    })
+
+    it('should translate an F7 rejection to HTTP 503', async () => {
+      sandbox.stub(uut.useCases.ipfs, 'pinClaim').resolves({
+        success: false,
+        status: 422,
+        message: 'Misconfigured',
+        details: 'F7: PAYOUT_ADDRESS is not configured.'
+      })
+
+      ctx.request.body = validBody()
+
+      await uut.pinClaim(ctx)
+
+      assert.equal(ctx.status, 503)
+      assert.isFalse(ctx.body.success)
+      assert.include(ctx.body.details, 'F7:')
+    })
+
+    it('should preserve a pin-service non-2xx status when no F-code is present', async () => {
+      sandbox.stub(uut.useCases.ipfs, 'pinClaim').resolves({
+        success: false,
+        status: 500,
+        message: 'Internal pin-service error'
+      })
+
+      ctx.request.body = validBody()
+
+      await uut.pinClaim(ctx)
+
+      assert.equal(ctx.status, 500)
+      assert.isFalse(ctx.body.success)
+    })
+
+    it('should reject a rejection message even if success is true', async () => {
+      sandbox.stub(uut.useCases.ipfs, 'pinClaim').resolves({
+        success: true,
+        status: 200,
+        message: 'F2/F6: Payment TX has no output paying the payout address.'
+      })
+
+      ctx.request.body = validBody()
+
+      await uut.pinClaim(ctx)
+
+      assert.equal(ctx.status, 422)
+      assert.isFalse(ctx.body.success)
+    })
+
+    it('should reject a missing proofOfBurnTxid before relaying (C-3)', async () => {
+      const useCaseStub = sandbox.stub(uut.useCases.ipfs, 'pinClaim').resolves({ success: true })
+
+      const body = validBody()
+      delete body.proofOfBurnTxid
+      ctx.request.body = body
+
+      try {
+        await uut.pinClaim(ctx)
+        assert.fail('Unexpected result')
+      } catch (err) {
+        assert.equal(err.status, 422)
+        assert.include(err.message, 'proofOfBurnTxid must be a 64-character hex transaction ID')
+        assert.isFalse(useCaseStub.called)
+      }
+    })
+
+    it('should reject a non-64-hex proofOfBurnTxid before relaying (C-3)', async () => {
+      const useCaseStub = sandbox.stub(uut.useCases.ipfs, 'pinClaim').resolves({ success: true })
+
+      ctx.request.body = {
+        ...validBody(),
+        proofOfBurnTxid: 'not-a-valid-txid'
+      }
+
+      try {
+        await uut.pinClaim(ctx)
+        assert.fail('Unexpected result')
+      } catch (err) {
+        assert.equal(err.status, 422)
+        assert.include(err.message, 'proofOfBurnTxid must be a 64-character hex transaction ID')
+        assert.isFalse(useCaseStub.called)
+      }
+    })
+
+    it('should reject a non-object body before relaying (C-6)', async () => {
+      const useCaseStub = sandbox.stub(uut.useCases.ipfs, 'pinClaim').resolves({ success: true })
+
+      ctx.request.body = 'not-an-object'
+
+      try {
+        await uut.pinClaim(ctx)
+        assert.fail('Unexpected result')
+      } catch (err) {
+        assert.equal(err.status, 422)
+        assert.include(err.message, 'Request body must be a JSON object')
+        assert.isFalse(useCaseStub.called)
+      }
+    })
+
+    it('should reject a missing required field before relaying (C-6)', async () => {
+      const useCaseStub = sandbox.stub(uut.useCases.ipfs, 'pinClaim').resolves({ success: true })
+
+      const body = validBody()
+      delete body.cid
+      ctx.request.body = body
+
+      try {
+        await uut.pinClaim(ctx)
+        assert.fail('Unexpected result')
+      } catch (err) {
+        assert.equal(err.status, 422)
+        assert.include(err.message, 'cid must be a non-empty string')
+        assert.isFalse(useCaseStub.called)
+      }
     })
   })
 })

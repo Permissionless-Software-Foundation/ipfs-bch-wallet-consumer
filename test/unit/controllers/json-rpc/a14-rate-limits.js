@@ -11,6 +11,7 @@ import { assert } from 'chai'
 
 // Local libraries
 import RateLimit from '../../../../src/controllers/json-rpc/rate-limit.js'
+import { context as mockContext } from '../../mocks/ctx-mock.js'
 
 // Set the environment variable to signal this is a test.
 process.env.SVC_ENV = 'test'
@@ -73,6 +74,35 @@ describe('#rate-limit', () => {
           'Too many requests, please try again later.'
         )
       }
+    })
+  })
+
+  describe('#httpLimiter', () => {
+    it('should throw an error if a Koa context is not passed in', async () => {
+      try {
+        await uut.httpLimiter()
+        assert.fail('unexpected error')
+      } catch (error) {
+        assert.include(error.message, 'ctx.request is required')
+      }
+    })
+
+    it('should allow requests under the limit and answer 429 when it is hit', async () => {
+      const _uut = new RateLimit({ max: 1, interval: { min: 1 } })
+
+      const firstCtx = mockContext()
+      firstCtx.state.user = 'http-limiter-test-key'
+
+      const firstRequest = await _uut.httpLimiter(firstCtx)
+      assert.isTrue(firstRequest)
+
+      const secondCtx = mockContext()
+      secondCtx.state.user = 'http-limiter-test-key'
+
+      const secondRequest = await _uut.httpLimiter(secondCtx)
+      assert.isFalse(secondRequest)
+      assert.equal(secondCtx.status, 429)
+      assert.include(secondCtx.body.message, 'Too many requests')
     })
   })
 

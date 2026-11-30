@@ -303,4 +303,43 @@ describe('#Validators', () => {
       assert.equal(result, true)
     })
   })
+
+  describe('#ensurePinClaim', () => {
+    const validBody = () => ({
+      proofOfBurnTxid: 'be4b63156c93f58ed311d403d9f756deda9abbc81d0fef8fbe5d769538b4261c',
+      cid: 'bafybeied3zdwdiro7fqytyha2yfband4lwcrtozmf6shynylt3kexh26dq',
+      claimTxid: 'c71e2f2cdf8658d90c61ac6183b8ffeeb359779807b317386044705d8352f0f2',
+      filename: 'mutable-67ccefcca67097473e78ca10.json',
+      address: 'bitcoincash:qqs2wrahl6azn9qdyrmp9ygeejqvzr8ruv7e9m30fr'
+    })
+
+    it('should return true for a valid pin-claim body', async () => {
+      ctx.request.body = validBody()
+
+      const result = await uut.ensurePinClaim(ctx)
+
+      assert.isTrue(result)
+    })
+
+    it('should throw a 422 error for an invalid pin-claim body', async () => {
+      ctx.request.body = { ...validBody(), proofOfBurnTxid: 'short' }
+
+      try {
+        await uut.ensurePinClaim(ctx)
+        assert.fail('Unexpected result')
+      } catch (err) {
+        assert.equal(err.status, 422)
+        assert.include(err.message, 'proofOfBurnTxid')
+      }
+    })
+
+    it('should throw an error if no Koa context is passed in', async () => {
+      try {
+        await uut.ensurePinClaim()
+        assert.fail('Unexpected result')
+      } catch (err) {
+        assert.include(err.message, 'ctx.request is required')
+      }
+    })
+  })
 })

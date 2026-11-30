@@ -7,6 +7,7 @@ import mime from 'mime-types'
 
 // Local libraries
 import wlogger from '../../../adapters/wlogger.js'
+import { validatePinClaimBody } from '../middleware/pin-claim-validation.js'
 
 class IpfsRESTControllerLib {
   constructor (localConfig = {}) {
@@ -42,6 +43,7 @@ class IpfsRESTControllerLib {
     this.cid2json = this.cid2json.bind(this)
     this.downloadFile = this.downloadFile.bind(this)
     this.pinClaim = this.pinClaim.bind(this)
+    this.pinClaimErrorStatus = this.pinClaimErrorStatus.bind(this)
   }
 
   /**
@@ -369,18 +371,67 @@ class IpfsRESTControllerLib {
    *
    * @apiExample Example usage:
    * curl -H "Content-Type: application/json" -X POST -d '{ "proofOfBurnTxid": "be4b63156c93f58ed311d403d9f756deda9abbc81d0fef8fbe5d769538b4261c", "cid": "bafybeied3zdwdiro7fqytyha2yfband4lwcrtozmf6shynylt3kexh26dq", "claimTxid": "c71e2f2cdf8658d90c61ac6183b8ffeeb359779807b317386044705d8352f0f2", "filename": "mutable-67ccefcca67097473e78ca10.json", "address": "bitcoincash:qqs2wrahl6azn9qdyrmp9ygeejqvzr8ruv7e9m30fr" }' http://localhost:5001/ipfs/pin-claim   *
+   *
+   * @apiError UnprocessableEntity Missing/invalid fields (including a
+   * non-64-hex `proofOfBurnTxid`) or a rejected pin claim (F2/F4/F6/F8).
+   *
+   * @apiError (503) ServiceUnavailable The pin-service is misconfigured (F7).
    */
   async pinClaim (ctx) {
     try {
-      const body = ctx.request.body
+      const body = ctx.request.body || {}
+
+      // Fail fast on a missing or malformed payment reference. Relaying it
+      // would cost the pin-service a 3s sleep and two chain fetches, and
+      // JSON.stringify() would silently drop an undefined value.
+      validatePinClaimBody(body)
 
       const result = await this.useCases.ipfs.pinClaim(body)
 
-      ctx.body = result
+      // Preserve the existing response shape for callers, adding `details`
+      // only when the pin-service supplied it.
+      const response = {
+        success: result.success === true,
+        message: result.message || result.details
+      }
+      if (result.details !== undefined) {
+        response.details = result.details
+      }
+
+      // The pin-service verdict is authoritative. Never answer 2xx for a
+      // rejection, even though the old use case dropped the verdict details.
+      const verdict = `${result.details || ''} ${result.message || ''}`
+      const rejected = result.success !== true || /\bF[1-9]\b/.test(verdict)
+
+      if (rejected) {
+        response.success = false
+        ctx.status = this.pinClaimErrorStatus(result)
+      } else {
+        ctx.status = 200
+      }
+
+      ctx.body = response
     } catch (err) {
-      console.log('Error in ipfs/controller.js/cid2json(): ', err.message)
+      console.log('Error in ipfs/controller.js/pinClaim(): ', err.message)
       this.handleError(ctx, err)
     }
+  }
+
+  // Translate a pin-service rejection into an HTTP status. F7 is a pin-service
+  // misconfiguration (503); payment rejections such as F2/F4/F6/F8 are client
+  // visible 422s. Any other 4xx/5xx status from the pin-service is preserved.
+  pinClaimErrorStatus (result = {}) {
+    const verdict = `${result.details || ''} ${result.message || ''}`
+
+    if (/\bF7\b/.test(verdict) || Number(result.status) === 503) return 503
+    if (/\bF[1-9]\b/.test(verdict)) return 422
+
+    const status = Number(result.status)
+    if (Number.isInteger(status) && status >= 400 && status <= 599) {
+      return status
+    }
+
+    return 422
   }
 
   // DRY error handler

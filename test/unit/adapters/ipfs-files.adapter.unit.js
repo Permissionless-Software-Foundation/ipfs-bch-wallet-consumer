@@ -256,6 +256,31 @@ describe('#IPFS-Files', () => {
       // Guard against a well-meaning rename to `paymentTxid`.
       assert.notProperty(rpcCmd.params, 'paymentTxid')
     })
+    it('should return the pin-service verdict untouched (C-2)', async () => {
+      uut.ipfs.ipfsCoordAdapter.state.selectedIpfsFileProvider = mockData.peers[0]
+
+      sandbox
+        .stub(uut.ipfs.ipfsCoordAdapter.ipfsCoord.useCases.peer, 'sendPrivateMessage')
+        .resolves()
+
+      const verdict = {
+        success: false,
+        status: 422,
+        message: 'Payment rejected',
+        details: 'F4: Payment TX could not be fetched from the blockchain.'
+      }
+      sandbox.stub(uut, 'waitForRPCResponse').resolves(verdict)
+
+      const result = await uut.pinClaim({
+        proofOfBurnTxid: 'be4b63156c93f58ed311d403d9f756deda9abbc81d0fef8fbe5d769538b4261c',
+        cid: 'bafybeied3zdwdiro7fqytyha2yfband4lwcrtozmf6shynylt3kexh26dq',
+        claimTxid: 'c71e2f2cdf8658d90c61ac6183b8ffeeb359779807b317386044705d8352f0f2',
+        filename: 'mutable-67ccefcca67097473e78ca10.json',
+        address: 'bitcoincash:qqs2wrahl6azn9qdyrmp9ygeejqvzr8ruv7e9m30fr'
+      })
+
+      assert.deepEqual(result, verdict)
+    })
     it('should handle error if no provider is selected', async () => {
       try {
         uut.ipfs.ipfsCoordAdapter.state.selectedIpfsFileProvider = null
