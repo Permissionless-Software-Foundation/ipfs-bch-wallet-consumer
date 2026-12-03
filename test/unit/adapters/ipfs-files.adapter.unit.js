@@ -297,4 +297,97 @@ describe('#IPFS-Files', () => {
       }
     })
   })
+
+  describe('#getPaymentAddress (C-5)', () => {
+    it('should request the quote from the selected provider over IPFS', async () => {
+      uut.ipfs.ipfsCoordAdapter.state.selectedIpfsFileProvider = mockData.peers[0]
+      sandbox
+        .stub(uut.ipfs.ipfsCoordAdapter.ipfsCoord.useCases.peer, 'sendPrivateMessage')
+        .resolves()
+
+      const quote = {
+        address: 'bitcoincash:qrhmpdplkmr2lwf8ekusaxzqntx7c9hp9utzcvkjcr',
+        satsPerMb: 2000
+      }
+      sandbox.stub(uut, 'waitForRPCResponse').resolves(quote)
+
+      const result = await uut.getPaymentAddress()
+
+      assert.deepEqual(result, quote)
+    })
+
+    it('should send a file-pin JSON-RPC command with the getPaymentAddress endpoint', async () => {
+      uut.ipfs.ipfsCoordAdapter.state.selectedIpfsFileProvider = mockData.peers[0]
+      const sendStub = sandbox
+        .stub(uut.ipfs.ipfsCoordAdapter.ipfsCoord.useCases.peer, 'sendPrivateMessage')
+        .resolves()
+      sandbox.stub(uut, 'waitForRPCResponse').resolves({ address: 'bitcoincash:q', satsPerMb: 1 })
+
+      await uut.getPaymentAddress()
+
+      assert.isTrue(sendStub.calledOnce)
+      const cmd = JSON.parse(sendStub.firstCall.args[1])
+      assert.equal(cmd.method, 'file-pin')
+      assert.equal(cmd.params.endpoint, 'getPaymentAddress')
+      assert.equal(sendStub.firstCall.args[0], mockData.peers[0])
+    })
+
+    it('should handle error if no provider is selected', async () => {
+      uut.ipfs.ipfsCoordAdapter.state.selectedIpfsFileProvider = null
+
+      try {
+        await uut.getPaymentAddress()
+        assert.fail('Unexpected code path')
+      } catch (err) {
+        assert.include(err.message, 'No IPFS File Pin Service provider available yet.')
+      }
+    })
+  })
+
+  describe('#getPinStatus (C-5)', () => {
+    const cid = 'bafybeied3zdwdiro7fqytyha2yfband4lwcrtozmf6shynylt3kexh26dq'
+
+    it('should request the pin status from the selected provider over IPFS', async () => {
+      uut.ipfs.ipfsCoordAdapter.state.selectedIpfsFileProvider = mockData.peers[0]
+      const sendStub = sandbox
+        .stub(uut.ipfs.ipfsCoordAdapter.ipfsCoord.useCases.peer, 'sendPrivateMessage')
+        .resolves()
+
+      const pinStatus = {
+        proofOfBurnTxid: 'be4b63156c93f58ed311d403d9f756deda9abbc81d0fef8fbe5d769538b4261c',
+        cid,
+        dataPinned: true
+      }
+      sandbox.stub(uut, 'waitForRPCResponse').resolves(pinStatus)
+
+      const result = await uut.getPinStatus({ cid })
+
+      assert.deepEqual(result, pinStatus)
+
+      const cmd = JSON.parse(sendStub.firstCall.args[1])
+      assert.equal(cmd.method, 'file-pin')
+      assert.equal(cmd.params.endpoint, 'getPinStatus')
+      assert.equal(cmd.params.cid, cid)
+    })
+
+    it('should handle error if no cid is provided', async () => {
+      try {
+        await uut.getPinStatus()
+        assert.fail('Unexpected code path')
+      } catch (err) {
+        assert.include(err.message, 'getPinStatus() cid input hash must be a string.')
+      }
+    })
+
+    it('should handle error if no provider is selected', async () => {
+      uut.ipfs.ipfsCoordAdapter.state.selectedIpfsFileProvider = null
+
+      try {
+        await uut.getPinStatus({ cid })
+        assert.fail('Unexpected code path')
+      } catch (err) {
+        assert.include(err.message, 'No IPFS File Pin Service provider available yet.')
+      }
+    })
+  })
 })

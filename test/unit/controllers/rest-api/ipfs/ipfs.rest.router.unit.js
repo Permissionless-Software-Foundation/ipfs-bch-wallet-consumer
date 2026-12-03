@@ -120,4 +120,63 @@ describe('#IPFS-REST-Router', () => {
       }
     })
   })
+
+  describe('#pinReadRateLimitMw (C-5)', () => {
+    it('should call next() when the request is under the limit', async () => {
+      sandbox.stub(uut.pinReadLimit, 'httpLimiter').resolves(true)
+      const next = sinon.stub().resolves()
+
+      const result = await uut.pinReadRateLimitMw(mockContext(), next)
+
+      assert.isTrue(result)
+      assert.isTrue(next.calledOnce)
+    })
+
+    it('should not call next() when the limit is hit', async () => {
+      sandbox.stub(uut.pinReadLimit, 'httpLimiter').resolves(false)
+      const next = sinon.stub().resolves()
+
+      const result = await uut.pinReadRateLimitMw(mockContext(), next)
+
+      assert.isFalse(result)
+      assert.isFalse(next.called)
+    })
+
+    it('should use a per-IP rate limit separate from the pin-claim budget', () => {
+      assert.equal(uut.pinReadRateLimit.prefixKey, 'pin-read')
+      assert.notEqual(uut.pinReadRateLimit.prefixKey, uut.pinClaimRateLimit.prefixKey)
+    })
+  })
+
+  describe('#getPinStatus route middleware (C-5)', () => {
+    it('should validate the CID then relay to the controller', async () => {
+      const validateStub = sandbox.stub(uut.validators, 'ensureCidParam').resolves(true)
+      const controllerStub = sandbox.stub(uut.ipfsRESTController, 'getPinStatus').resolves()
+
+      const ctx = mockContext()
+      ctx.params = { cid: 'bafybeied3zdwdiro7fqytyha2yfband4lwcrtozmf6shynylt3kexh26dq' }
+
+      const result = await uut.getPinStatus(ctx)
+
+      assert.isTrue(result)
+      assert.isTrue(validateStub.calledOnce)
+      assert.isTrue(controllerStub.calledOnce)
+    })
+
+    it('should reject an empty CID before relaying', async () => {
+      const controllerStub = sandbox.stub(uut.ipfsRESTController, 'getPinStatus').resolves()
+
+      const ctx = mockContext()
+      ctx.params = { cid: '' }
+
+      try {
+        await uut.getPinStatus(ctx)
+        assert.fail('Unexpected result')
+      } catch (err) {
+        assert.equal(err.status, 422)
+        assert.include(err.message, 'cid')
+        assert.isFalse(controllerStub.called)
+      }
+    })
+  })
 })

@@ -96,6 +96,20 @@ class IpfsUseCaseMock {
     return {}
   }
 
+  async getPaymentAddress() {
+    return {
+      address: 'bitcoincash:qrhmpdplkmr2lwf8ekusaxzqntx7c9hp9utzcvkjcr',
+      satsPerMb: 2000
+    }
+  }
+
+  async getPinStatus() {
+    return {
+      cid: 'bafybeied3zdwdiro7fqytyha2yfband4lwcrtozmf6shynylt3kexh26dq',
+      dataPinned: true
+    }
+  }
+
   async getPsffppSatsPerMb() {
     return 5084
   }

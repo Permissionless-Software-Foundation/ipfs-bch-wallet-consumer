@@ -37,6 +37,9 @@ class IpfsUseCases {
     this.getCidMetadata = this.getCidMetadata.bind(this)
     this.cid2json = this.cid2json.bind(this)
     this.pinClaim = this.pinClaim.bind(this)
+    this.getPaymentAddress = this.getPaymentAddress.bind(this)
+    this.getPinStatus = this.getPinStatus.bind(this)
+    this.relayError = this.relayError.bind(this)
 
     // State
     this.currentSatsPerMb = null // Cached PSFFPP pin price, in sats per MB.
@@ -300,6 +303,120 @@ class IpfsUseCases {
       console.error('Error in ipfs-use-cases.js/cid2json(): ', err.message)
       throw err
     }
+  }
+
+  // Ask the selected ipfs-file-pin-service for the BCH pin quote (PS010 v2
+  // §6, step 1). The provider's document is relayed untouched: { address,
+  // satsPerMb } in the Phase-1 config mode, plus validFromHeight and
+  // registryTxid when its pool registry is enabled.
+  async getPaymentAddress () {
+    try {
+      // Fail fast, with a server-side status, if this node has not yet
+      // selected a provider.
+      const selectedProvider = this.adapters.ipfs.ipfsCoordAdapter.state.selectedIpfsFileProvider
+      if (!selectedProvider) {
+        const err = new Error('No IPFS File Pin Service provider available yet. Try again in a few seconds.')
+        err.status = 503
+        throw err
+      }
+
+      const quote = await this.adapters.ipfsFiles.getPaymentAddress()
+
+      // A missing answer means the provider does not speak this endpoint (yet)
+      // or went quiet. That is a gateway-side failure, not a client error.
+      if (!quote || typeof quote !== 'object') {
+        const err = new Error(`ipfs-file-pin-service instance ${selectedProvider} did not return a payment address. Try again in a few seconds.`)
+        err.status = 502
+        throw err
+      }
+
+      // Pass a provider rejection (e.g. F7-style 503 misconfiguration) through.
+      if (quote.success === false) {
+        throw this.relayError(quote, 503)
+      }
+
+      // Never front an unusable quote: a client would pay an address or a rate
+      // that does not exist.
+      if (
+        typeof quote.address !== 'string' ||
+        !quote.address ||
+        !Number.isFinite(Number(quote.satsPerMb)) ||
+        Number(quote.satsPerMb) <= 0
+      ) {
+        const err = new Error(`ipfs-file-pin-service instance ${selectedProvider} returned an unusable payment address.`)
+        err.status = 502
+        throw err
+      }
+
+      return quote
+    } catch (err) {
+      console.error('Error in ipfs-use-cases.js/getPaymentAddress(): ', err.message)
+      throw err
+    }
+  }
+
+  // Given a CID, return the pin-status record held by the selected
+  // ipfs-file-pin-service. The document is the same one the provider serves
+  // from its own GET /ipfs/pin-status/:cid (proofOfBurnTxid, cid, filename,
+  // claimTxid, validClaim, dataPinned, fileSize, payoutAddress, satsPaid, ...),
+  // and it is relayed untouched.
+  async getPinStatus (inObj = {}) {
+    try {
+      const { cid } = inObj
+
+      if (!cid) {
+        const err = new Error('CID is undefined')
+        err.status = 422
+        throw err
+      }
+
+      // Fail fast, with a server-side status, if this node has not yet
+      // selected a provider.
+      const selectedProvider = this.adapters.ipfs.ipfsCoordAdapter.state.selectedIpfsFileProvider
+      if (!selectedProvider) {
+        const err = new Error('No IPFS File Pin Service provider available yet. Try again in a few seconds.')
+        err.status = 503
+        throw err
+      }
+
+      const pinStatus = await this.adapters.ipfsFiles.getPinStatus({ cid })
+
+      // No document at all: the RPC timed out, or the provider does not answer
+      // this endpoint yet. Either way it is a gateway-side failure, so do not
+      // claim the CID is unknown.
+      if (!pinStatus || typeof pinStatus !== 'object') {
+        const err = new Error(`ipfs-file-pin-service instance ${selectedProvider} did not return a pin status document for CID ${cid}. Try again in a few seconds.`)
+        err.status = 502
+        throw err
+      }
+
+      // Pass a provider rejection through instead of masking it as a record.
+      if (pinStatus.success === false) {
+        throw this.relayError(pinStatus, 502)
+      }
+
+      // A document without a CID is not a pin-status record. The provider's own
+      // REST route answers "not found" for an unknown CID, so 404 as well.
+      if (!pinStatus.cid) {
+        const err = new Error(`No pin status found for CID ${cid}.`)
+        err.status = 404
+        throw err
+      }
+
+      return pinStatus
+    } catch (err) {
+      console.error('Error in ipfs-use-cases.js/getPinStatus(): ', err.message)
+      throw err
+    }
+  }
+
+  // Convert a pin-service error document (as returned by its JSON-RPC router
+  // catch block: { success: false, status, message }) into an Error carrying
+  // the matching HTTP status.
+  relayError (response = {}, fallbackStatus = 502) {
+    const err = new Error(response.message || 'The ipfs-file-pin-service returned an error.')
+    err.status = Number(response.status) || fallbackStatus
+    return err
   }
 
   // Relay a Pin Claim to the selected ipfs-file-pin-service. The payload passes

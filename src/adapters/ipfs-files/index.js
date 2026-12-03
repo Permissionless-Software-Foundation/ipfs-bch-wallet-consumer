@@ -47,6 +47,8 @@ class IpfsFilesAdapter {
     this.selectProvider = this.selectProvider.bind(this)
     this.getFileMetadata = this.getFileMetadata.bind(this)
     this.getPins = this.getPins.bind(this)
+    this.getPaymentAddress = this.getPaymentAddress.bind(this)
+    this.getPinStatus = this.getPinStatus.bind(this)
     this.waitForRPCResponse = this.waitForRPCResponse.bind(this)
     this.pinClaim = this.pinClaim.bind(this)
   }
@@ -225,6 +227,101 @@ class IpfsFilesAdapter {
       return data
     } catch (err) {
       wlogger.error('Error in adapters/files/getPins()')
+      throw err
+    }
+  }
+
+  // Ask the selected ipfs-file-pin-service for the BCH pin quote (PS010 v2
+  // §6, step 1). The pin-service answers with { address, satsPerMb } and,
+  // when its opt-in pool registry is enabled, also validFromHeight and
+  // registryTxid. The document is relayed untouched so the REST layer mirrors
+  // the provider byte-for-byte.
+  async getPaymentAddress () {
+    try {
+      // Throw an error if this IPFS node has not yet made a connection to a
+      // wallet service provider.
+      const selectedProvider =
+        this.ipfs.ipfsCoordAdapter.state.selectedIpfsFileProvider
+      if (!selectedProvider) {
+        throw new Error('No IPFS File Pin Service provider available yet.')
+      }
+
+      const rpcData = {
+        endpoint: 'getPaymentAddress'
+      }
+
+      // Generate a UUID for the call.
+      const rpcId = this.uid()
+
+      // Generate a JSON RPC command.
+      const cmd = this.jsonrpc.request(rpcId, 'file-pin', rpcData)
+      const cmdStr = JSON.stringify(cmd)
+
+      // Send the RPC command to selected wallet service.
+      const thisNode = this.ipfs.ipfsCoordAdapter.ipfsCoord.thisNode
+      await this.ipfs.ipfsCoordAdapter.ipfsCoord.useCases.peer.sendPrivateMessage(
+        selectedProvider,
+        cmdStr,
+        thisNode
+      )
+
+      // Wait for data to come back from the wallet service.
+      const data = await this.waitForRPCResponse(rpcId)
+
+      return data
+    } catch (err) {
+      wlogger.error('Error in adapters/files/getPaymentAddress()')
+      throw err
+    }
+  }
+
+  // Given a CID, ask the selected ipfs-file-pin-service for that provider's
+  // pin-status record: the same document its own GET /ipfs/pin-status/:cid
+  // returns (proofOfBurnTxid, cid, filename, claimTxid, validClaim,
+  // dataPinned, fileSize, payoutAddress, satsPaid, ...).
+  async getPinStatus (inObj = {}) {
+    try {
+      const { cid } = inObj
+
+      // Input validation.
+      if (!cid || typeof cid !== 'string') {
+        throw new Error('getPinStatus() cid input hash must be a string.')
+      }
+
+      // Throw an error if this IPFS node has not yet made a connection to a
+      // wallet service provider.
+      const selectedProvider =
+        this.ipfs.ipfsCoordAdapter.state.selectedIpfsFileProvider
+      if (!selectedProvider) {
+        throw new Error('No IPFS File Pin Service provider available yet.')
+      }
+
+      const rpcData = {
+        endpoint: 'getPinStatus',
+        cid
+      }
+
+      // Generate a UUID for the call.
+      const rpcId = this.uid()
+
+      // Generate a JSON RPC command.
+      const cmd = this.jsonrpc.request(rpcId, 'file-pin', rpcData)
+      const cmdStr = JSON.stringify(cmd)
+
+      // Send the RPC command to selected wallet service.
+      const thisNode = this.ipfs.ipfsCoordAdapter.ipfsCoord.thisNode
+      await this.ipfs.ipfsCoordAdapter.ipfsCoord.useCases.peer.sendPrivateMessage(
+        selectedProvider,
+        cmdStr,
+        thisNode
+      )
+
+      // Wait for data to come back from the wallet service.
+      const data = await this.waitForRPCResponse(rpcId)
+
+      return data
+    } catch (err) {
+      wlogger.error('Error in adapters/files/getPinStatus()')
       throw err
     }
   }

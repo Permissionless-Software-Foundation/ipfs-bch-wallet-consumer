@@ -655,4 +655,113 @@ describe('#IPFS REST API', () => {
       }
     })
   })
+
+  describe('#getPaymentAddress (C-5)', () => {
+    it('should return the provider quote untouched', async () => {
+      const quote = {
+        address: 'bitcoincash:qrhmpdplkmr2lwf8ekusaxzqntx7c9hp9utzcvkjcr',
+        satsPerMb: 2000
+      }
+      sandbox.stub(uut.useCases.ipfs, 'getPaymentAddress').resolves(quote)
+
+      await uut.getPaymentAddress(ctx)
+
+      assert.equal(ctx.status, 200)
+      assert.deepEqual(ctx.body, quote)
+    })
+
+    it('should pass registry epoch fields through', async () => {
+      const quote = {
+        address: 'bitcoincash:qrhmpdplkmr2lwf8ekusaxzqntx7c9hp9utzcvkjcr',
+        satsPerMb: 2000,
+        validFromHeight: 812345,
+        registryTxid: 'be4b63156c93f58ed311d403d9f756deda9abbc81d0fef8fbe5d769538b4261c'
+      }
+      sandbox.stub(uut.useCases.ipfs, 'getPaymentAddress').resolves(quote)
+
+      await uut.getPaymentAddress(ctx)
+
+      assert.deepEqual(ctx.body, quote)
+    })
+
+    it('should return 503 when no provider is selected yet', async () => {
+      const err = new Error('No IPFS File Pin Service provider available yet.')
+      err.status = 503
+      sandbox.stub(uut.useCases.ipfs, 'getPaymentAddress').rejects(err)
+
+      try {
+        await uut.getPaymentAddress(ctx)
+        assert.fail('Unexpected result')
+      } catch (err) {
+        assert.equal(err.status, 503)
+        assert.include(err.message, 'No IPFS File Pin Service provider available yet.')
+      }
+    })
+
+    it('should return 422 on an unspecified biz logic error', async () => {
+      sandbox.stub(uut.useCases.ipfs, 'getPaymentAddress').rejects(new Error('test error'))
+
+      try {
+        await uut.getPaymentAddress(ctx)
+        assert.fail('Unexpected result')
+      } catch (err) {
+        assert.equal(err.status, 422)
+        assert.include(err.message, 'test error')
+      }
+    })
+  })
+
+  describe('#getPinStatus (C-5)', () => {
+    const pinStatus = {
+      proofOfBurnTxid: 'be4b63156c93f58ed311d403d9f756deda9abbc81d0fef8fbe5d769538b4261c',
+      cid: 'bafybeied3zdwdiro7fqytyha2yfband4lwcrtozmf6shynylt3kexh26dq',
+      filename: 'mutable-67ccefcca67097473e78ca10.json',
+      claimTxid: 'c71e2f2cdf8658d90c61ac6183b8ffeeb359779807b317386044705d8352f0f2',
+      validClaim: true,
+      dataPinned: true,
+      fileSize: 12345,
+      payoutAddress: 'bitcoincash:qrhmpdplkmr2lwf8ekusaxzqntx7c9hp9utzcvkjcr',
+      satsPaid: 546
+    }
+
+    it('should return the provider pin-status record untouched', async () => {
+      sandbox.stub(uut.useCases.ipfs, 'getPinStatus').resolves(pinStatus)
+      ctx.params = { cid: pinStatus.cid }
+
+      await uut.getPinStatus(ctx)
+
+      assert.equal(ctx.status, 200)
+      assert.deepEqual(ctx.body, pinStatus)
+      assert.equal(ctx.body.proofOfBurnTxid, pinStatus.proofOfBurnTxid)
+      assert.isTrue(ctx.body.dataPinned)
+    })
+
+    it('should return 404 when the provider holds no record for the CID', async () => {
+      const err = new Error(`No pin status found for CID ${pinStatus.cid}.`)
+      err.status = 404
+      sandbox.stub(uut.useCases.ipfs, 'getPinStatus').rejects(err)
+      ctx.params = { cid: pinStatus.cid }
+
+      try {
+        await uut.getPinStatus(ctx)
+        assert.fail('Unexpected result')
+      } catch (err) {
+        assert.equal(err.status, 404)
+        assert.include(err.message, 'No pin status found')
+      }
+    })
+
+    it('should return 422 status on biz logic error', async () => {
+      sandbox.stub(uut.useCases.ipfs, 'getPinStatus').rejects(new Error('test error'))
+      ctx.params = { cid: pinStatus.cid }
+
+      try {
+        await uut.getPinStatus(ctx)
+        assert.fail('Unexpected result')
+      } catch (err) {
+        assert.equal(err.status, 422)
+        assert.include(err.message, 'test error')
+      }
+    })
+  })
 })

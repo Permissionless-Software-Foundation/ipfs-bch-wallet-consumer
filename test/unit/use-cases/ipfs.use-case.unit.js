@@ -328,4 +328,195 @@ describe('#ipfs-use-cases', () => {
       }
     })
   })
+
+  describe('#getPaymentAddress (C-5)', () => {
+    it('should relay the provider quote untouched', async () => {
+      const quote = {
+        address: 'bitcoincash:qrhmpdplkmr2lwf8ekusaxzqntx7c9hp9utzcvkjcr',
+        satsPerMb: 2000
+      }
+      sandbox.stub(uut.adapters.ipfsFiles, 'getPaymentAddress').resolves(quote)
+
+      const result = await uut.getPaymentAddress()
+
+      assert.deepEqual(result, quote)
+    })
+
+    it('should pass the registry epoch fields through', async () => {
+      const quote = {
+        address: 'bitcoincash:qrhmpdplkmr2lwf8ekusaxzqntx7c9hp9utzcvkjcr',
+        satsPerMb: 2000,
+        validFromHeight: 812345,
+        registryTxid: 'be4b63156c93f58ed311d403d9f756deda9abbc81d0fef8fbe5d769538b4261c'
+      }
+      sandbox.stub(uut.adapters.ipfsFiles, 'getPaymentAddress').resolves(quote)
+
+      const result = await uut.getPaymentAddress()
+
+      assert.deepEqual(result, quote)
+    })
+
+    it('should throw a 503 when no provider has been selected yet', async () => {
+      uut.adapters.ipfs.ipfsCoordAdapter.state.selectedIpfsFileProvider = null
+
+      try {
+        await uut.getPaymentAddress()
+        assert.fail('Unexpected result')
+      } catch (err) {
+        assert.equal(err.status, 503)
+        assert.include(err.message, 'No IPFS File Pin Service provider available yet.')
+      }
+    })
+
+    it('should throw a 502 when the provider returns no document', async () => {
+      sandbox.stub(uut.adapters.ipfsFiles, 'getPaymentAddress').resolves(undefined)
+
+      try {
+        await uut.getPaymentAddress()
+        assert.fail('Unexpected result')
+      } catch (err) {
+        assert.equal(err.status, 502)
+        assert.include(err.message, 'did not return a payment address')
+      }
+    })
+
+    it('should relay a provider rejection with its status', async () => {
+      sandbox.stub(uut.adapters.ipfsFiles, 'getPaymentAddress').resolves({
+        success: false,
+        status: 503,
+        message: 'BCH payments are disabled (ACCEPT_BCH_PAYMENT=false).'
+      })
+
+      try {
+        await uut.getPaymentAddress()
+        assert.fail('Unexpected result')
+      } catch (err) {
+        assert.equal(err.status, 503)
+        assert.include(err.message, 'ACCEPT_BCH_PAYMENT')
+      }
+    })
+
+    it('should refuse to front an unusable quote', async () => {
+      sandbox.stub(uut.adapters.ipfsFiles, 'getPaymentAddress').resolves({
+        address: '',
+        satsPerMb: 0
+      })
+
+      try {
+        await uut.getPaymentAddress()
+        assert.fail('Unexpected result')
+      } catch (err) {
+        assert.equal(err.status, 502)
+        assert.include(err.message, 'unusable payment address')
+      }
+    })
+
+    it('should handle adapter errors', async () => {
+      sandbox.stub(uut.adapters.ipfsFiles, 'getPaymentAddress').rejects(new Error('test error'))
+
+      try {
+        await uut.getPaymentAddress()
+        assert.fail('Unexpected result')
+      } catch (err) {
+        assert.include(err.message, 'test error')
+      }
+    })
+  })
+
+  describe('#getPinStatus (C-5)', () => {
+    const cid = 'bafybeied3zdwdiro7fqytyha2yfband4lwcrtozmf6shynylt3kexh26dq'
+    const pinStatus = {
+      proofOfBurnTxid: 'be4b63156c93f58ed311d403d9f756deda9abbc81d0fef8fbe5d769538b4261c',
+      cid,
+      filename: 'mutable-67ccefcca67097473e78ca10.json',
+      claimTxid: 'c71e2f2cdf8658d90c61ac6183b8ffeeb359779807b317386044705d8352f0f2',
+      validClaim: true,
+      dataPinned: true,
+      fileSize: 12345,
+      payoutAddress: 'bitcoincash:qrhmpdplkmr2lwf8ekusaxzqntx7c9hp9utzcvkjcr',
+      satsPaid: 546
+    }
+
+    it('should relay the provider pin-status record untouched', async () => {
+      const stub = sandbox.stub(uut.adapters.ipfsFiles, 'getPinStatus').resolves(pinStatus)
+
+      const result = await uut.getPinStatus({ cid })
+
+      assert.deepEqual(result, pinStatus)
+      assert.isTrue(stub.calledOnceWith({ cid }))
+    })
+
+    it('should throw a 422 when the CID is missing', async () => {
+      try {
+        await uut.getPinStatus({})
+        assert.fail('Unexpected result')
+      } catch (err) {
+        assert.equal(err.status, 422)
+        assert.include(err.message, 'CID is undefined')
+      }
+    })
+
+    it('should throw a 503 when no provider has been selected yet', async () => {
+      uut.adapters.ipfs.ipfsCoordAdapter.state.selectedIpfsFileProvider = null
+
+      try {
+        await uut.getPinStatus({ cid })
+        assert.fail('Unexpected result')
+      } catch (err) {
+        assert.equal(err.status, 503)
+        assert.include(err.message, 'No IPFS File Pin Service provider available yet.')
+      }
+    })
+
+    it('should throw a 502 when the provider returns no document', async () => {
+      sandbox.stub(uut.adapters.ipfsFiles, 'getPinStatus').resolves(undefined)
+
+      try {
+        await uut.getPinStatus({ cid })
+        assert.fail('Unexpected result')
+      } catch (err) {
+        assert.equal(err.status, 502)
+        assert.include(err.message, 'did not return a pin status document')
+      }
+    })
+
+    it('should relay a provider rejection with its status', async () => {
+      sandbox.stub(uut.adapters.ipfsFiles, 'getPinStatus').resolves({
+        success: false,
+        status: 500,
+        message: 'Internal pin-service error'
+      })
+
+      try {
+        await uut.getPinStatus({ cid })
+        assert.fail('Unexpected result')
+      } catch (err) {
+        assert.equal(err.status, 500)
+        assert.include(err.message, 'Internal pin-service error')
+      }
+    })
+
+    it('should answer 404 when the provider holds no record for the CID', async () => {
+      sandbox.stub(uut.adapters.ipfsFiles, 'getPinStatus').resolves({})
+
+      try {
+        await uut.getPinStatus({ cid })
+        assert.fail('Unexpected result')
+      } catch (err) {
+        assert.equal(err.status, 404)
+        assert.include(err.message, `No pin status found for CID ${cid}.`)
+      }
+    })
+
+    it('should handle adapter errors', async () => {
+      sandbox.stub(uut.adapters.ipfsFiles, 'getPinStatus').rejects(new Error('test error'))
+
+      try {
+        await uut.getPinStatus({ cid })
+        assert.fail('Unexpected result')
+      } catch (err) {
+        assert.include(err.message, 'test error')
+      }
+    })
+  })
 })

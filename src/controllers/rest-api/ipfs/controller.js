@@ -40,6 +40,8 @@ class IpfsRESTControllerLib {
     this.getService = this.getService.bind(this)
     this.getFileInfo = this.getFileInfo.bind(this)
     this.getPins = this.getPins.bind(this)
+    this.getPaymentAddress = this.getPaymentAddress.bind(this)
+    this.getPinStatus = this.getPinStatus.bind(this)
     this.cid2json = this.cid2json.bind(this)
     this.downloadFile = this.downloadFile.bind(this)
     this.pinClaim = this.pinClaim.bind(this)
@@ -329,6 +331,90 @@ class IpfsRESTControllerLib {
       ctx.body = pinData
     } catch (err) {
       console.log('Error in ipfs/controller.js/getPins(): ', err)
+      this.handleError(ctx, err)
+    }
+  }
+
+  /**
+   * @api {get} /ipfs/payment-address Get the BCH address and rate to pay for a pin
+   * @apiPermission public
+   * @apiName GetPaymentAddress
+   * @apiGroup REST IPFS
+   * @apiDescription Returns the payout address and the sats-per-MB rate of the
+   * selected ipfs-file-pin-service, relayed over IPFS. A client must pay this
+   * quote before submitting a Pin Claim (PS010 v2.0.0 §6, step 1).
+   *
+   * The document is the provider's own /ipfs/payment-address response: address
+   * and satsPerMb, plus validFromHeight and registryTxid when the provider's
+   * optional pool registry is configured.
+   *
+   * @apiExample Example usage:
+   * curl -H "Content-Type: application/json" -X GET localhost:5001/ipfs/payment-address
+   *
+   * @apiSuccess {String} address BCH address to pay.
+   * @apiSuccess {Number} satsPerMb Price in satoshis per MB.
+   * @apiSuccess {Number} [validFromHeight] First block height of the registry epoch.
+   * @apiSuccess {String} [registryTxid] Announcement txid of the registry epoch.
+   *
+   * @apiSuccessExample {json} Success-Response:
+   *     HTTP/1.1 200 OK
+   *     {
+   *       "address": "bitcoincash:qrhmpdplkmr2lwf8ekusaxzqntx7c9hp9utzcvkjcr",
+   *       "satsPerMb": 2000
+   *     }
+   *
+   * @apiError (503) ServiceUnavailable No provider is selected yet, or the
+   * provider refuses to quote a payment (misconfiguration).
+   * @apiError (502) BadGateway The provider did not return a usable quote.
+   */
+  async getPaymentAddress (ctx) {
+    try {
+      const paymentAddress = await this.useCases.ipfs.getPaymentAddress()
+
+      ctx.body = paymentAddress
+    } catch (err) {
+      wlogger.error('Error in ipfs/controller.js/getPaymentAddress(): ', err.message)
+      this.handleError(ctx, err)
+    }
+  }
+
+  /**
+   * @api {get} /ipfs/pin-status/:cid Get the pin status of a CID
+   * @apiPermission public
+   * @apiName GetPinStatus
+   * @apiGroup REST IPFS
+   * @apiDescription Returns the pin-status record held by the selected
+   * ipfs-file-pin-service for a CID, relayed over IPFS. The document is the
+   * same one the provider serves from its own /ipfs/pin-status/:cid.
+   *
+   * @apiParam {String} cid CID of the file to look up.
+   *
+   * @apiExample Example usage:
+   * curl -H "Content-Type: application/json" -X GET localhost:5001/ipfs/pin-status/bafybeied3zdwdiro7fqytyha2yfband4lwcrtozmf6shynylt3kexh26dq
+   *
+   * @apiSuccess {String} proofOfBurnTxid BCH payment txid for this pin.
+   * @apiSuccess {String} cid CID of the pinned file.
+   * @apiSuccess {String} filename Filename of the pinned file.
+   * @apiSuccess {String} claimTxid Pin Claim txid.
+   * @apiSuccess {Boolean} validClaim Whether the claim was validated.
+   * @apiSuccess {Boolean} dataPinned Whether the data has been pinned.
+   * @apiSuccess {Number} [fileSize] Size of the file in bytes.
+   * @apiSuccess {String} [payoutAddress] Address the pin was paid to.
+   * @apiSuccess {Number} [satsPaid] Satoshis paid for the pin.
+   *
+   * @apiError (404) NotFound The provider holds no pin status for this CID.
+   * @apiError (503) ServiceUnavailable No provider is selected yet.
+   * @apiError (502) BadGateway The provider did not return a pin-status document.
+   */
+  async getPinStatus (ctx) {
+    try {
+      const { cid } = ctx.params
+
+      const pinStatus = await this.useCases.ipfs.getPinStatus({ cid })
+
+      ctx.body = pinStatus
+    } catch (err) {
+      wlogger.error('Error in ipfs/controller.js/getPinStatus(): ', err.message)
       this.handleError(ctx, err)
     }
   }
