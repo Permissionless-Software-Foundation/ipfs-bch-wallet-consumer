@@ -42,8 +42,16 @@ class IpfsRouter {
     this.pinClaimRateLimit = { interval: { min: 1 }, max: 10, prefixKey: 'pin-claim' }
     this.rateLimit = new RateLimit(this.pinClaimRateLimit)
 
+    // Read-only pin-service proxies. Each call fans out over IPFS to the
+    // selected provider, so they share one lightweight per-IP budget, kept
+    // separate from the pin-claim budget above.
+    this.pinReadRateLimit = { interval: { min: 1 }, max: 30, prefixKey: 'pin-read' }
+    this.pinReadLimit = new RateLimit(this.pinReadRateLimit)
+
     // Bind 'this' object to subfunctions used directly as route handlers.
     this.pinClaim = this.pinClaim.bind(this)
+    this.pinReadRateLimitMw = this.pinReadRateLimitMw.bind(this)
+    this.getPinStatus = this.getPinStatus.bind(this)
 
     // Instantiate the router and set the base route.
     const baseUrl = '/ipfs'
@@ -70,6 +78,8 @@ class IpfsRouter {
     this.router.get('/service', this.ipfsRESTController.getService)
     this.router.get('/file-info/:cid', this.ipfsRESTController.getFileInfo)
     this.router.get('/pins/:page', this.ipfsRESTController.getPins)
+    this.router.get('/payment-address', this.pinReadRateLimitMw, this.ipfsRESTController.getPaymentAddress)
+    this.router.get('/pin-status/:cid', this.pinReadRateLimitMw, this.getPinStatus)
     this.router.get('/cid2json/:cid', this.ipfsRESTController.cid2json)
     this.router.post('/pin-claim', this.pinClaim)
     // Attach the Controller routes to the Koa app.
@@ -86,6 +96,24 @@ class IpfsRouter {
     await this.validators.ensurePinClaim(ctx)
 
     await this.ipfsRESTController.pinClaim(ctx, next)
+    return true
+  }
+
+  // Rate limit middleware shared by the read-only pin-service proxies.
+  async pinReadRateLimitMw (ctx, next) {
+    const allowed = await this.pinReadLimit.httpLimiter(ctx)
+    if (!allowed) return false
+
+    await next()
+    return true
+  }
+
+  // Public /ipfs/pin-status/:cid route: rate limit and validate the CID before
+  // relaying to the pin-service.
+  async getPinStatus (ctx, next) {
+    await this.validators.ensureCidParam(ctx)
+
+    await this.ipfsRESTController.getPinStatus(ctx, next)
     return true
   }
 }

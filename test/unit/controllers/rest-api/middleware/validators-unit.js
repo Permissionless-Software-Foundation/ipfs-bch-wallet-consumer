@@ -342,4 +342,55 @@ describe('#Validators', () => {
       }
     })
   })
+
+  describe('#ensureCidParam (C-5)', () => {
+    it('should return true for a CIDv1 path parameter', async () => {
+      ctx.params = { cid: 'bafybeied3zdwdiro7fqytyha2yfband4lwcrtozmf6shynylt3kexh26dq' }
+
+      const result = await uut.ensureCidParam(ctx)
+
+      assert.isTrue(result)
+    })
+
+    it('should return true for a CIDv0 path parameter', async () => {
+      ctx.params = { cid: 'QmYwAPJzv5CZsnA625s3Xf2nemtYgPpHdWEz79ojWnPbdG' }
+
+      const result = await uut.ensureCidParam(ctx)
+
+      assert.isTrue(result)
+    })
+
+    it('should throw a 422 error for an empty CID', async () => {
+      ctx.params = { cid: '' }
+
+      try {
+        await uut.ensureCidParam(ctx)
+        assert.fail('Unexpected result')
+      } catch (err) {
+        assert.equal(err.status, 422)
+        assert.include(err.message, 'cid must be a non-empty string.')
+      }
+    })
+
+    it('should throw a 422 error for a CID containing whitespace', async () => {
+      ctx.params = { cid: 'not a cid' }
+
+      try {
+        await uut.ensureCidParam(ctx)
+        assert.fail('Unexpected result')
+      } catch (err) {
+        assert.equal(err.status, 422)
+        assert.include(err.message, 'cid is not a valid IPFS CID.')
+      }
+    })
+
+    it('should throw an error if no params are passed in', async () => {
+      try {
+        await uut.ensureCidParam({})
+        assert.fail('Unexpected result')
+      } catch (err) {
+        assert.include(err.message, 'ctx.params is required')
+      }
+    })
+  })
 })

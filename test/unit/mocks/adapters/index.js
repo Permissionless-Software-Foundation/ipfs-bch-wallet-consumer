@@ -216,6 +216,18 @@ const ipfsFiles = {
       message: 'Pins'
     }
   },
+  getPaymentAddress: () => {
+    return {
+      address: 'bitcoincash:qrhmpdplkmr2lwf8ekusaxzqntx7c9hp9utzcvkjcr',
+      satsPerMb: 2000
+    }
+  },
+  getPinStatus: () => {
+    return {
+      cid: 'bafybeied3zdwdiro7fqytyha2yfband4lwcrtozmf6shynylt3kexh26dq',
+      dataPinned: true
+    }
+  },
   rpcHandler: () => {
     return {
       success: true,
