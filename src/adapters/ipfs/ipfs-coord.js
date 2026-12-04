@@ -74,7 +74,11 @@ class IpfsCoordAdapter {
       p2wdbProviders: [],
       selectedP2wdbProvider: '',
       ipfsFileProviders: [],
-      selectedIpfsFileProvider: ''
+      selectedIpfsFileProvider: '',
+      // Set to true when an operator/agent explicitly selects a file-pin
+      // provider at runtime (POST /ipfs/provider). An explicit selection is
+      // never silently overridden by the env preference logic.
+      manualIpfsFileProviderSelection: false
     }
 
     _this = this
@@ -378,8 +382,11 @@ class IpfsCoordAdapter {
           // console.log('preferredProvider: ', _this.config.preferredProvider)
 
           // If a preferred provider is set in the config file, then connect
-          // to the preferred provider when it's discovered.
+          // to the preferred provider when it's discovered. Skip this when a
+          // provider was explicitly selected at runtime, so the env preference
+          // never silently overrides an operator's choice.
           if (
+            !_this.state.manualIpfsFileProviderSelection &&
             _this.config.preferredIpfsFileProvider &&
             thisPeer === _this.config.preferredIpfsFileProvider
           ) {
@@ -414,6 +421,81 @@ class IpfsCoordAdapter {
 
       console.error('Error in pollForIpfsFileServices(): ', err)
       // Do not throw error. This is a top-level function.
+    }
+  }
+
+  // Returns the list of discovered ipfs-file-pin-service providers, hydrated
+  // with the peer data of each provider (when it is still available).
+  getIpfsFileProviders () {
+    try {
+      const peerData = this.ipfsCoord?.thisNode?.peerData || []
+
+      return this.state.ipfsFileProviders.map((provider) => {
+        const thisPeerData = peerData.filter((x) => x.from === provider)
+        const providerData = thisPeerData.length ? thisPeerData[0] : null
+
+        const outObj = {
+          provider,
+          name: null,
+          protocol: null,
+          version: null,
+          connectionAddr: null,
+          peerData: providerData
+        }
+
+        if (providerData?.data?.jsonLd) {
+          outObj.name = providerData.data.jsonLd.name || null
+          outObj.protocol = providerData.data.jsonLd.protocol || null
+          outObj.version = providerData.data.jsonLd.version || null
+        }
+
+        if (providerData?.data?.connectionAddr) {
+          outObj.connectionAddr = providerData.data.connectionAddr
+        }
+
+        return outObj
+      })
+    } catch (err) {
+      console.error('Error in ipfs-coord.js/getIpfsFileProviders(): ', err)
+      throw err
+    }
+  }
+
+  // Returns true if the selection of the ipfs-file-pin-service provider is
+  // pinned by an environment variable, in which case the runtime switch via
+  // POST /ipfs/provider is refused.
+  //
+  // - PREFERRED_IPFS_FILE_PROVIDER pins the selection to that peer, so it is
+  //   frozen by definition.
+  // - FREEZE_IPFS_FILE_PROVIDER freezes the selection without naming a peer.
+  isIpfsFileProviderFrozen () {
+    return !!(this.config.freezeIpfsFileProvider || this.config.preferredIpfsFileProvider)
+  }
+
+  // Set the ipfs-file-pin-service provider at runtime. The provider ID must
+  // have already been discovered by pollForIpfsFileServices().
+  async selectIpfsFileProvider (providerId) {
+    try {
+      if (!providerId || typeof providerId !== 'string') {
+        throw new Error('providerId must be a non-empty string!')
+      }
+
+      if (!this.state.ipfsFileProviders.length) {
+        throw new Error('No ipfs-file-pin-service providers have been discovered yet. Try again in a few seconds.')
+      }
+
+      if (!this.state.ipfsFileProviders.includes(providerId)) {
+        throw new Error(`Provider ${providerId} is not a known ipfs-file-pin-service provider. Call GET /ipfs/providers for the list of discovered providers.`)
+      }
+
+      this.state.selectedIpfsFileProvider = providerId
+      this.state.manualIpfsFileProviderSelection = true
+      console.log(`---->IPFS File service switched to peer: ${providerId}`)
+
+      return true
+    } catch (err) {
+      console.error('Error in ipfs-coord.js/selectIpfsFileProvider(): ', err.message)
+      throw err
     }
   }
 

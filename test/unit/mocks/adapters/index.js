@@ -52,8 +52,14 @@ class IpfsCoordAdapter {
     this.state = {
       serviceProviders: [],
       serviceProvidersByType: '',
-      selectedIpfsFileProvider:''
+      ipfsFileProviders: [],
+      selectedIpfsFileProvider:'',
+      manualIpfsFileProviderSelection: false
     }
+
+    this.getIpfsFileProviders = () => []
+    this.isIpfsFileProviderFrozen = () => false
+    this.selectIpfsFileProvider = async () => true
   }
 }
 

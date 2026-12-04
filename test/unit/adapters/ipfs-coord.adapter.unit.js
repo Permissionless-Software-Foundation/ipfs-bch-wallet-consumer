@@ -372,5 +372,158 @@ describe('#IPFS', () => {
       assert.equal(uut.state.selectedIpfsFileProvider, '')
       assert.isOk(true, 'Not throwing an error is a success.')
     })
+
+    it('should not override an explicit runtime selection with the env preference', async () => {
+      // Mock dependencies
+      uut.ipfsCoord = {
+        thisNode: {
+          peerList: mockData.peers,
+          peerData: mockData.peerData
+        }
+      }
+      // An operator explicitly selected a provider at runtime.
+      uut.state.ipfsFileProviders = [mockData.peers[0]]
+      uut.state.selectedIpfsFileProvider = mockData.peers[0]
+      uut.state.manualIpfsFileProviderSelection = true
+
+      uut.config.preferredIpfsFileProvider = mockData.peers[3]
+      sandbox.stub(uut.semver, 'satisfies').returns(true)
+
+      await uut.pollForIpfsFileServices()
+
+      // The env preference must not silently override the manual selection.
+      assert.equal(uut.state.selectedIpfsFileProvider, mockData.peers[0])
+    })
+  })
+
+  describe('#getIpfsFileProviders', () => {
+    it('should return discovered providers hydrated with peer data', () => {
+      uut.ipfsCoord = {
+        thisNode: {
+          peerList: mockData.peers,
+          peerData: mockData.peerData
+        }
+      }
+      uut.state.ipfsFileProviders = [mockData.peers[3], 'QmNotDiscoveredProvider']
+
+      const providers = uut.getIpfsFileProviders()
+
+      assert.equal(providers.length, 2)
+      assert.equal(providers[0].provider, mockData.peers[3])
+      assert.equal(providers[0].name, 'trout-bch-wallet-service-dev')
+      assert.equal(providers[0].protocol, 'ipfs-file-pin-service')
+      assert.equal(providers[0].version, '1.11.12')
+      assert.hasAllKeys(providers[0], [
+        'provider',
+        'name',
+        'protocol',
+        'version',
+        'connectionAddr',
+        'peerData'
+      ])
+
+      // The second provider has no matching peer data.
+      assert.equal(providers[1].provider, 'QmNotDiscoveredProvider')
+      assert.equal(providers[1].name, null)
+      assert.equal(providers[1].peerData, null)
+    })
+
+    it('should handle missing thisNode data', () => {
+      uut.ipfsCoord = {}
+      uut.state.ipfsFileProviders = [mockData.peers[3]]
+
+      const providers = uut.getIpfsFileProviders()
+
+      assert.equal(providers.length, 1)
+      assert.equal(providers[0].peerData, null)
+    })
+  })
+
+  describe('#isIpfsFileProviderFrozen', () => {
+    let originalPreferred
+    let originalFreeze
+
+    beforeEach(() => {
+      originalPreferred = uut.config.preferredIpfsFileProvider
+      originalFreeze = uut.config.freezeIpfsFileProvider
+      uut.config.preferredIpfsFileProvider = ''
+      uut.config.freezeIpfsFileProvider = false
+    })
+
+    afterEach(() => {
+      uut.config.preferredIpfsFileProvider = originalPreferred
+      uut.config.freezeIpfsFileProvider = originalFreeze
+    })
+
+    it('should not be frozen by default', () => {
+      assert.isFalse(uut.isIpfsFileProviderFrozen())
+    })
+
+    it('should be frozen when PREFERRED_IPFS_FILE_PROVIDER is set', () => {
+      uut.config.preferredIpfsFileProvider = mockData.peers[3]
+
+      assert.isTrue(uut.isIpfsFileProviderFrozen())
+    })
+
+    it('should be frozen when FREEZE_IPFS_FILE_PROVIDER is set', () => {
+      uut.config.freezeIpfsFileProvider = true
+
+      assert.isTrue(uut.isIpfsFileProviderFrozen())
+    })
+  })
+
+  describe('#selectIpfsFileProvider', () => {
+    it('should select a discovered provider', async () => {
+      uut.state.ipfsFileProviders = [mockData.peers[3]]
+
+      const result = await uut.selectIpfsFileProvider(mockData.peers[3])
+
+      assert.isTrue(result)
+      assert.equal(uut.state.selectedIpfsFileProvider, mockData.peers[3])
+      assert.isTrue(uut.state.manualIpfsFileProviderSelection)
+    })
+
+    it('should throw if the provider ID is missing', async () => {
+      try {
+        await uut.selectIpfsFileProvider()
+
+        assert.fail('Unexpected code path')
+      } catch (err) {
+        assert.include(err.message, 'providerId must be a non-empty string!')
+      }
+    })
+
+    it('should throw if the provider ID is not a string', async () => {
+      try {
+        await uut.selectIpfsFileProvider(123)
+
+        assert.fail('Unexpected code path')
+      } catch (err) {
+        assert.include(err.message, 'providerId must be a non-empty string!')
+      }
+    })
+
+    it('should throw helpfully if no providers are discovered yet', async () => {
+      try {
+        await uut.selectIpfsFileProvider(mockData.peers[3])
+
+        assert.fail('Unexpected code path')
+      } catch (err) {
+        assert.include(err.message, 'No ipfs-file-pin-service providers have been discovered yet.')
+      }
+    })
+
+    it('should throw helpfully if the provider is unknown', async () => {
+      uut.state.ipfsFileProviders = [mockData.peers[0]]
+
+      try {
+        await uut.selectIpfsFileProvider(mockData.peers[3])
+
+        assert.fail('Unexpected code path')
+      } catch (err) {
+        assert.include(err.message, 'is not a known ipfs-file-pin-service provider')
+        assert.include(err.message, 'GET /ipfs/providers')
+      }
+    })
   })
 })

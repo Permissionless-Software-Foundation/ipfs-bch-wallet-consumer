@@ -7,7 +7,9 @@ import mime from 'mime-types'
 
 // Local libraries
 import wlogger from '../../../adapters/wlogger.js'
+import config from '../../../../config/index.js'
 import { validatePinClaimBody } from '../middleware/pin-claim-validation.js'
+import { authorizeProviderSwitch } from '../middleware/provider-admin-auth.js'
 
 class IpfsRESTControllerLib {
   constructor (localConfig = {}) {
@@ -28,6 +30,7 @@ class IpfsRESTControllerLib {
     // Encapsulate dependencies
     // this.UserModel = this.adapters.localdb.Users
     // this.userUseCases = this.useCases.user
+    this.config = localConfig.config || config
 
     // Bind 'this' object to all subfunctions
     this.getStatus = this.getStatus.bind(this)
@@ -38,6 +41,8 @@ class IpfsRESTControllerLib {
     this.getThisNode = this.getThisNode.bind(this)
     this.viewFile = this.viewFile.bind(this)
     this.getService = this.getService.bind(this)
+    this.getProviders = this.getProviders.bind(this)
+    this.postProvider = this.postProvider.bind(this)
     this.getFileInfo = this.getFileInfo.bind(this)
     this.getPins = this.getPins.bind(this)
     this.getPaymentAddress = this.getPaymentAddress.bind(this)
@@ -277,6 +282,105 @@ class IpfsRESTControllerLib {
     } catch (err) {
       // wlogger.error('Error in ipfs/controller.js/getService(): ', err)
       console.log('Error in ipfs/controller.js/getService(): ', err)
+      this.handleError(ctx, err)
+    }
+  }
+
+  /**
+   * @api {get} /ipfs/providers List the discovered ipfs-file-pin-service providers
+   * @apiPermission public
+   * @apiName GetIpfsFileProviders
+   * @apiGroup REST IPFS
+   * @apiDescription Returns the ipfs-file-pin-service providers this node has
+   * discovered, the currently selected provider, and whether the selection is
+   * frozen by an environment variable.
+   *
+   * @apiExample Example usage:
+   * curl -H "Content-Type: application/json" -X GET localhost:5015/ipfs/providers
+   *
+   * @apiSuccess {Object[]} providers Discovered pin-service providers.
+   * @apiSuccess {String} providers[].provider IPFS ID of the provider.
+   * @apiSuccess {String} providers[].name Name announced by the provider.
+   * @apiSuccess {String} providers[].protocol Protocol of the provider.
+   * @apiSuccess {String} providers[].version Version of the provider.
+   * @apiSuccess {String} providers[].connectionAddr Multiaddr of the provider.
+   * @apiSuccess {Object} providers[].peerData Raw ipfs-coord peer data.
+   * @apiSuccess {String|null} selected IPFS ID of the selected provider.
+   * @apiSuccess {Boolean} frozen True if env variables pin the selection.
+   * @apiSuccess {String|null} envPreferred Provider ID pinned by
+   * PREFERRED_IPFS_FILE_PROVIDER.
+   */
+  async getProviders (ctx) {
+    try {
+      const ipfsCoordAdapter = this.adapters.ipfs.ipfsCoordAdapter
+
+      const providers = ipfsCoordAdapter.getIpfsFileProviders()
+      const selected = ipfsCoordAdapter.state.selectedIpfsFileProvider || null
+      const frozen = ipfsCoordAdapter.isIpfsFileProviderFrozen()
+      const envPreferred = ipfsCoordAdapter.config.preferredIpfsFileProvider || null
+
+      ctx.body = { providers, selected, frozen, envPreferred }
+    } catch (err) {
+      wlogger.error('Error in ipfs/controller.js/getProviders(): ', err.message)
+      this.handleError(ctx, err)
+    }
+  }
+
+  /**
+   * @api {post} /ipfs/provider Select the ipfs-file-pin-service provider
+   * @apiPermission admin
+   * @apiName PostIpfsFileProvider
+   * @apiGroup REST IPFS
+   * @apiDescription Select which discovered ipfs-file-pin-service this node
+   * proxies pin operations to, without a restart.
+   *
+   * This route changes the provider for every user of the consumer, so it is
+   * latched shut unless the operator sets IPFS_PROVIDER_ADMIN_TOKEN. When the
+   * token is set, the caller must present it in the `x-provider-admin-token`
+   * header or as `Authorization: Bearer <token>`. The route is also refused
+   * when the selection is frozen by an environment variable.
+   *
+   * @apiHeader {String} [x-provider-admin-token] Provider admin token.
+   * @apiHeader {String} [Authorization] `Bearer <token>` alternative to the
+   * x-provider-admin-token header.
+   *
+   * @apiExample Example usage:
+   * curl -H "Content-Type: application/json" -H "x-provider-admin-token: $IPFS_PROVIDER_ADMIN_TOKEN" -X POST -d '{ "provider": "QmXtHADckCmT6jodpAgn3TcDQWjC29gQd2fKKHDTpo8DJT" }' localhost:5015/ipfs/provider
+   *
+   * @apiSuccess {Boolean} success True when the provider was selected.
+   * @apiError (403) Forbidden Provider switching is disabled because
+   * IPFS_PROVIDER_ADMIN_TOKEN is not set, or the selection is frozen by an
+   * environment variable.
+   * @apiError (401) Unauthorized A token is required and the request did not
+   * present a matching one.
+   * @apiError (422) UnprocessableEntity Unknown/undiscovered provider ID.
+   */
+  async postProvider (ctx) {
+    try {
+      const body = ctx.request.body || {}
+      const providerId = body.provider
+
+      // Auth first, and before any freeze check or state change: on a
+      // public/shared consumer this route must be unusable unless the
+      // operator explicitly unlocked it. Nothing is mutated on failure.
+      const auth = authorizeProviderSwitch(ctx, this.config.ipfsProviderAdminToken)
+      if (!auth.ok) {
+        ctx.throw(auth.status, auth.message)
+      }
+
+      const ipfsCoordAdapter = this.adapters.ipfs.ipfsCoordAdapter
+
+      // Mirror /bch/provider: refuse to switch providers when an environment
+      // variable pins the selection.
+      if (ipfsCoordAdapter.isIpfsFileProviderFrozen()) {
+        throw new Error('Consumer has PREFERRED_IPFS_FILE_PROVIDER or FREEZE_IPFS_FILE_PROVIDER set in environment variable. Refusing to switch file-pin providers.')
+      }
+
+      await ipfsCoordAdapter.selectIpfsFileProvider(providerId)
+
+      ctx.body = { success: true }
+    } catch (err) {
+      wlogger.error('Error in ipfs/controller.js/postProvider(): ', err.message)
       this.handleError(ctx, err)
     }
   }

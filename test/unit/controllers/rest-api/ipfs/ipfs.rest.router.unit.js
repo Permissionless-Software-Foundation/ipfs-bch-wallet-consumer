@@ -11,7 +11,7 @@ import adapters from '../../../mocks/adapters/index.js'
 import UseCasesMock from '../../../mocks/use-cases/index.js'
 import IpfsRouter from '../../../../../src/controllers/rest-api/ipfs/index.js'
 import { context as mockContext } from '../../../mocks/ctx-mock.js'
-// const app = require('../../../mocks/app-mock')
+import mockApp from '../../../mocks/app-mock.js'
 
 let uut
 let sandbox
@@ -176,6 +176,55 @@ describe('#IPFS-REST-Router', () => {
         assert.equal(err.status, 422)
         assert.include(err.message, 'cid')
         assert.isFalse(controllerStub.called)
+      }
+    })
+  })
+
+  describe('#getProviders (C-9)', () => {
+    it('should route to controller', async () => {
+      const spy = sandbox.stub(uut.ipfsRESTController, 'getProviders').resolves(true)
+
+      await uut.ipfsRESTController.getProviders()
+      assert.isTrue(spy.calledOnce)
+    })
+  })
+
+  describe('#postProvider (C-9)', () => {
+    it('should route to controller', async () => {
+      const spy = sandbox.stub(uut.ipfsRESTController, 'postProvider').resolves(true)
+
+      await uut.ipfsRESTController.postProvider()
+      assert.isTrue(spy.calledOnce)
+    })
+
+    it('should keep GET /ipfs/providers public (no auth middleware)', () => {
+      // Routes are registered in attach().
+      uut.attach(mockApp)
+
+      const layer = uut.router.stack.find(
+        (l) => l.path === '/ipfs/providers' && l.methods.includes('GET')
+      )
+
+      assert.exists(layer)
+      // Only the controller handler: discovery state is already public via
+      // POST /ipfs/peers.
+      assert.equal(layer.stack.length, 1)
+    })
+
+    it('should answer 403 on POST /ipfs/provider when no admin token is configured', async () => {
+      // Latched-shut default for public deployments.
+      uut.ipfsRESTController.config = { ipfsProviderAdminToken: '' }
+
+      const ctx = mockContext()
+      ctx.request.body = { provider: 'QmProvider1' }
+
+      try {
+        await uut.ipfsRESTController.postProvider(ctx)
+
+        assert.fail('Unexpected result')
+      } catch (err) {
+        assert.equal(err.status, 403)
+        assert.include(err.message, 'provider switching disabled')
       }
     })
   })
