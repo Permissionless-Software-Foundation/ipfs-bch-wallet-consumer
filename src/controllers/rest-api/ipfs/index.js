@@ -76,6 +76,8 @@ class IpfsRouter {
     this.router.get('/view/:cid', this.ipfsRESTController.viewFile)
     this.router.get('/download/:cid', this.ipfsRESTController.downloadFile)
     this.router.get('/service', this.ipfsRESTController.getService)
+    this.router.get('/providers', this.ipfsRESTController.getProviders)
+    this.router.post('/provider', this.ipfsRESTController.postProvider)
     this.router.get('/file-info/:cid', this.ipfsRESTController.getFileInfo)
     this.router.get('/pins/:page', this.ipfsRESTController.getPins)
     this.router.get('/payment-address', this.pinReadRateLimitMw, this.ipfsRESTController.getPaymentAddress)

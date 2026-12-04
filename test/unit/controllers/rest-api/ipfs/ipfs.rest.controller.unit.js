@@ -711,6 +711,160 @@ describe('#IPFS REST API', () => {
     })
   })
 
+  describe('#getProviders (C-9)', () => {
+    // Build a fake ipfs-coord adapter. The shared mock adapter is mutated by
+    // earlier tests in this file, so use a local stand-in instead.
+    const makeAdapter = (overrides = {}) => ({
+      config: { preferredIpfsFileProvider: '' },
+      state: { selectedIpfsFileProvider: '' },
+      getIpfsFileProviders: sinon.stub().returns([]),
+      isIpfsFileProviderFrozen: sinon.stub().returns(false),
+      selectIpfsFileProvider: sinon.stub().resolves(true),
+      ...overrides
+    })
+
+    it('should return discovered providers, selected and freeze state', async () => {
+      const providers = [
+        {
+          provider: 'QmProvider1',
+          name: 'pin-service-1',
+          protocol: 'ipfs-file-pin-service',
+          version: '1.0.0',
+          connectionAddr: '/ip4/127.0.0.1/tcp/5020',
+          peerData: { from: 'QmProvider1' }
+        }
+      ]
+      sandbox.stub(uut.adapters.ipfs, 'ipfsCoordAdapter').value(makeAdapter({
+        state: { selectedIpfsFileProvider: 'QmProvider1' },
+        getIpfsFileProviders: sinon.stub().returns(providers)
+      }))
+
+      await uut.getProviders(ctx)
+
+      assert.equal(ctx.status, 200)
+      assert.deepEqual(ctx.body, {
+        providers,
+        selected: 'QmProvider1',
+        frozen: false,
+        envPreferred: null
+      })
+    })
+
+    it('should report the env-pinned provider and frozen state', async () => {
+      sandbox.stub(uut.adapters.ipfs, 'ipfsCoordAdapter').value(makeAdapter({
+        config: { preferredIpfsFileProvider: 'QmEnvPreferred' },
+        isIpfsFileProviderFrozen: sinon.stub().returns(true)
+      }))
+
+      await uut.getProviders(ctx)
+
+      assert.equal(ctx.status, 200)
+      assert.deepEqual(ctx.body, {
+        providers: [],
+        selected: null,
+        frozen: true,
+        envPreferred: 'QmEnvPreferred'
+      })
+    })
+
+    it('should return 422 status on arbitrary error', async () => {
+      sandbox.stub(uut.adapters.ipfs, 'ipfsCoordAdapter').value(makeAdapter({
+        getIpfsFileProviders: sinon.stub().throws(new Error('test error'))
+      }))
+
+      try {
+        await uut.getProviders(ctx)
+
+        assert.fail('Unexpected result')
+      } catch (err) {
+        assert.equal(err.status, 422)
+        assert.include(err.message, 'test error')
+      }
+    })
+  })
+
+  describe('#postProvider (C-9)', () => {
+    const makeAdapter = (overrides = {}) => ({
+      config: { preferredIpfsFileProvider: '' },
+      state: { selectedIpfsFileProvider: '' },
+      getIpfsFileProviders: sinon.stub().returns([]),
+      isIpfsFileProviderFrozen: sinon.stub().returns(false),
+      selectIpfsFileProvider: sinon.stub().resolves(true),
+      ...overrides
+    })
+
+    it('should refuse to switch when the selection is frozen by env', async () => {
+      const selectStub = sinon.stub().resolves(true)
+      sandbox.stub(uut.adapters.ipfs, 'ipfsCoordAdapter').value(makeAdapter({
+        isIpfsFileProviderFrozen: sinon.stub().returns(true),
+        selectIpfsFileProvider: selectStub
+      }))
+      ctx.request.body = { provider: 'QmProvider1' }
+
+      try {
+        await uut.postProvider(ctx)
+
+        assert.fail('Unexpected result')
+      } catch (err) {
+        assert.equal(err.status, 422)
+        assert.include(err.message, 'Refusing to switch file-pin providers')
+        assert.isFalse(selectStub.called)
+      }
+    })
+
+    it('should select the provider at runtime', async () => {
+      const selectStub = sinon.stub().resolves(true)
+      sandbox.stub(uut.adapters.ipfs, 'ipfsCoordAdapter').value(makeAdapter({
+        selectIpfsFileProvider: selectStub
+      }))
+      ctx.request.body = { provider: 'QmProvider1' }
+
+      await uut.postProvider(ctx)
+
+      assert.equal(ctx.status, 200)
+      assert.deepEqual(ctx.body, { success: true })
+      assert.isTrue(selectStub.calledOnceWith('QmProvider1'))
+    })
+
+    it('should return 422 when the provider is unknown', async () => {
+      sandbox.stub(uut.adapters.ipfs, 'ipfsCoordAdapter').value(makeAdapter({
+        selectIpfsFileProvider: sinon.stub().rejects(
+          new Error('Provider QmUnknown is not a known ipfs-file-pin-service provider.')
+        )
+      }))
+      ctx.request.body = { provider: 'QmUnknown' }
+
+      try {
+        await uut.postProvider(ctx)
+
+        assert.fail('Unexpected result')
+      } catch (err) {
+        assert.equal(err.status, 422)
+        assert.include(err.message, 'is not a known ipfs-file-pin-service provider')
+      }
+    })
+
+    it('should return 422 when the body is missing', async () => {
+      const selectStub = sinon.stub().rejects(
+        new Error('providerId must be a non-empty string!')
+      )
+      sandbox.stub(uut.adapters.ipfs, 'ipfsCoordAdapter').value(makeAdapter({
+        selectIpfsFileProvider: selectStub
+      }))
+      ctx.request.body = undefined
+
+      try {
+        await uut.postProvider(ctx)
+
+        assert.fail('Unexpected result')
+      } catch (err) {
+        assert.equal(err.status, 422)
+        assert.include(err.message, 'providerId must be a non-empty string!')
+        assert.isTrue(selectStub.calledOnceWith(undefined))
+      }
+    })
+  })
+
   describe('#getPinStatus (C-5)', () => {
     const pinStatus = {
       proofOfBurnTxid: 'be4b63156c93f58ed311d403d9f756deda9abbc81d0fef8fbe5d769538b4261c',

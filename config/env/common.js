@@ -193,6 +193,9 @@ export default {
   preferredIpfsFileProvider: process.env.PREFERRED_IPFS_FILE_PROVIDER
     ? process.env.PREFERRED_IPFS_FILE_PROVIDER
     : '',
+  // If true, users will not be able to change the ipfs-file-pin-service
+  // provider via a REST API call.
+  freezeIpfsFileProvider: process.env.FREEZE_IPFS_FILE_PROVIDER ? true : false,
 
   // Account Configuration
   disableNewAccounts: process.env.DISABLE_NEW_ACCOUNTS ? true : false,

@@ -179,4 +179,22 @@ describe('#IPFS-REST-Router', () => {
       }
     })
   })
+
+  describe('#getProviders (C-9)', () => {
+    it('should route to controller', async () => {
+      const spy = sandbox.stub(uut.ipfsRESTController, 'getProviders').resolves(true)
+
+      await uut.ipfsRESTController.getProviders()
+      assert.isTrue(spy.calledOnce)
+    })
+  })
+
+  describe('#postProvider (C-9)', () => {
+    it('should route to controller', async () => {
+      const spy = sandbox.stub(uut.ipfsRESTController, 'postProvider').resolves(true)
+
+      await uut.ipfsRESTController.postProvider()
+      assert.isTrue(spy.calledOnce)
+    })
+  })
 })

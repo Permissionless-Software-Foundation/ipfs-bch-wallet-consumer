@@ -38,6 +38,8 @@ class IpfsRESTControllerLib {
     this.getThisNode = this.getThisNode.bind(this)
     this.viewFile = this.viewFile.bind(this)
     this.getService = this.getService.bind(this)
+    this.getProviders = this.getProviders.bind(this)
+    this.postProvider = this.postProvider.bind(this)
     this.getFileInfo = this.getFileInfo.bind(this)
     this.getPins = this.getPins.bind(this)
     this.getPaymentAddress = this.getPaymentAddress.bind(this)
@@ -277,6 +279,84 @@ class IpfsRESTControllerLib {
     } catch (err) {
       // wlogger.error('Error in ipfs/controller.js/getService(): ', err)
       console.log('Error in ipfs/controller.js/getService(): ', err)
+      this.handleError(ctx, err)
+    }
+  }
+
+  /**
+   * @api {get} /ipfs/providers List the discovered ipfs-file-pin-service providers
+   * @apiPermission public
+   * @apiName GetIpfsFileProviders
+   * @apiGroup REST IPFS
+   * @apiDescription Returns the ipfs-file-pin-service providers this node has
+   * discovered, the currently selected provider, and whether the selection is
+   * frozen by an environment variable.
+   *
+   * @apiExample Example usage:
+   * curl -H "Content-Type: application/json" -X GET localhost:5015/ipfs/providers
+   *
+   * @apiSuccess {Object[]} providers Discovered pin-service providers.
+   * @apiSuccess {String} providers[].provider IPFS ID of the provider.
+   * @apiSuccess {String} providers[].name Name announced by the provider.
+   * @apiSuccess {String} providers[].protocol Protocol of the provider.
+   * @apiSuccess {String} providers[].version Version of the provider.
+   * @apiSuccess {String} providers[].connectionAddr Multiaddr of the provider.
+   * @apiSuccess {Object} providers[].peerData Raw ipfs-coord peer data.
+   * @apiSuccess {String|null} selected IPFS ID of the selected provider.
+   * @apiSuccess {Boolean} frozen True if env variables pin the selection.
+   * @apiSuccess {String|null} envPreferred Provider ID pinned by
+   * PREFERRED_IPFS_FILE_PROVIDER.
+   */
+  async getProviders (ctx) {
+    try {
+      const ipfsCoordAdapter = this.adapters.ipfs.ipfsCoordAdapter
+
+      const providers = ipfsCoordAdapter.getIpfsFileProviders()
+      const selected = ipfsCoordAdapter.state.selectedIpfsFileProvider || null
+      const frozen = ipfsCoordAdapter.isIpfsFileProviderFrozen()
+      const envPreferred = ipfsCoordAdapter.config.preferredIpfsFileProvider || null
+
+      ctx.body = { providers, selected, frozen, envPreferred }
+    } catch (err) {
+      wlogger.error('Error in ipfs/controller.js/getProviders(): ', err.message)
+      this.handleError(ctx, err)
+    }
+  }
+
+  /**
+   * @api {post} /ipfs/provider Select the ipfs-file-pin-service provider
+   * @apiPermission public
+   * @apiName PostIpfsFileProvider
+   * @apiGroup REST IPFS
+   * @apiDescription Select which discovered ipfs-file-pin-service this node
+   * proxies pin operations to, without a restart. Refused when the selection is
+   * frozen by an environment variable.
+   *
+   * @apiExample Example usage:
+   * curl -H "Content-Type: application/json" -X POST -d '{ "provider": "QmXtHADckCmT6jodpAgn3TcDQWjC29gQd2fKKHDTpo8DJT" }' localhost:5015/ipfs/provider
+   *
+   * @apiSuccess {Boolean} success True when the provider was selected.
+   * @apiError (422) UnprocessableEntity Unknown/undiscovered provider ID, or
+   * the selection is frozen by an environment variable.
+   */
+  async postProvider (ctx) {
+    try {
+      const body = ctx.request.body || {}
+      const providerId = body.provider
+
+      const ipfsCoordAdapter = this.adapters.ipfs.ipfsCoordAdapter
+
+      // Mirror /bch/provider: refuse to switch providers when an environment
+      // variable pins the selection.
+      if (ipfsCoordAdapter.isIpfsFileProviderFrozen()) {
+        throw new Error('Consumer has PREFERRED_IPFS_FILE_PROVIDER or FREEZE_IPFS_FILE_PROVIDER set in environment variable. Refusing to switch file-pin providers.')
+      }
+
+      await ipfsCoordAdapter.selectIpfsFileProvider(providerId)
+
+      ctx.body = { success: true }
+    } catch (err) {
+      wlogger.error('Error in ipfs/controller.js/postProvider(): ', err.message)
       this.handleError(ctx, err)
     }
   }
