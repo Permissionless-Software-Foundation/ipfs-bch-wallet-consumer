@@ -197,6 +197,16 @@ export default {
   // provider via a REST API call.
   freezeIpfsFileProvider: process.env.FREEZE_IPFS_FILE_PROVIDER ? true : false,
 
+  // Admin token that enables the runtime ipfs-file-pin-service provider switch
+  // (POST /ipfs/provider). Empty by default, which latches the route shut with
+  // a 403: on a public/shared consumer an unauthenticated provider flip would
+  // let anyone grief every user of this node. Set it only for a devops switch
+  // lane, and present it as `x-provider-admin-token: <token>` or
+  // `Authorization: Bearer <token>`.
+  ipfsProviderAdminToken: process.env.IPFS_PROVIDER_ADMIN_TOKEN
+    ? process.env.IPFS_PROVIDER_ADMIN_TOKEN
+    : '',
+
   // Account Configuration
   disableNewAccounts: process.env.DISABLE_NEW_ACCOUNTS ? true : false,
 

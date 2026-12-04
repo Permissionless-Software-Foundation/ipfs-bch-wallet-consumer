@@ -60,4 +60,39 @@ describe('#config', () => {
 
     assert.equal(config.env, 'prod')
   })
+
+  it('Should map IPFS_PROVIDER_ADMIN_TOKEN into the config', async () => {
+    const originalToken = process.env.IPFS_PROVIDER_ADMIN_TOKEN
+
+    try {
+      process.env.IPFS_PROVIDER_ADMIN_TOKEN = 'a-test-admin-token'
+
+      const imported = await import('../../../config/env/common.js?foo=admin-token-set')
+
+      assert.equal(imported.default.ipfsProviderAdminToken, 'a-test-admin-token')
+    } finally {
+      if (originalToken === undefined) {
+        delete process.env.IPFS_PROVIDER_ADMIN_TOKEN
+      } else {
+        process.env.IPFS_PROVIDER_ADMIN_TOKEN = originalToken
+      }
+    }
+  })
+
+  it('Should default IPFS_PROVIDER_ADMIN_TOKEN to empty, latching the provider switch shut', async () => {
+    const originalToken = process.env.IPFS_PROVIDER_ADMIN_TOKEN
+
+    try {
+      delete process.env.IPFS_PROVIDER_ADMIN_TOKEN
+
+      const imported = await import('../../../config/env/common.js?foo=admin-token-unset')
+
+      assert.equal(imported.default.ipfsProviderAdminToken, '')
+      assert.equal(imported.default.ipfsProviderAdminToken.trim(), '')
+    } finally {
+      if (originalToken !== undefined) {
+        process.env.IPFS_PROVIDER_ADMIN_TOKEN = originalToken
+      }
+    }
+  })
 })

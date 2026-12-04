@@ -7,7 +7,9 @@ import mime from 'mime-types'
 
 // Local libraries
 import wlogger from '../../../adapters/wlogger.js'
+import config from '../../../../config/index.js'
 import { validatePinClaimBody } from '../middleware/pin-claim-validation.js'
+import { authorizeProviderSwitch } from '../middleware/provider-admin-auth.js'
 
 class IpfsRESTControllerLib {
   constructor (localConfig = {}) {
@@ -28,6 +30,7 @@ class IpfsRESTControllerLib {
     // Encapsulate dependencies
     // this.UserModel = this.adapters.localdb.Users
     // this.userUseCases = this.useCases.user
+    this.config = localConfig.config || config
 
     // Bind 'this' object to all subfunctions
     this.getStatus = this.getStatus.bind(this)
@@ -325,24 +328,45 @@ class IpfsRESTControllerLib {
 
   /**
    * @api {post} /ipfs/provider Select the ipfs-file-pin-service provider
-   * @apiPermission public
+   * @apiPermission admin
    * @apiName PostIpfsFileProvider
    * @apiGroup REST IPFS
    * @apiDescription Select which discovered ipfs-file-pin-service this node
-   * proxies pin operations to, without a restart. Refused when the selection is
-   * frozen by an environment variable.
+   * proxies pin operations to, without a restart.
+   *
+   * This route changes the provider for every user of the consumer, so it is
+   * latched shut unless the operator sets IPFS_PROVIDER_ADMIN_TOKEN. When the
+   * token is set, the caller must present it in the `x-provider-admin-token`
+   * header or as `Authorization: Bearer <token>`. The route is also refused
+   * when the selection is frozen by an environment variable.
+   *
+   * @apiHeader {String} [x-provider-admin-token] Provider admin token.
+   * @apiHeader {String} [Authorization] `Bearer <token>` alternative to the
+   * x-provider-admin-token header.
    *
    * @apiExample Example usage:
-   * curl -H "Content-Type: application/json" -X POST -d '{ "provider": "QmXtHADckCmT6jodpAgn3TcDQWjC29gQd2fKKHDTpo8DJT" }' localhost:5015/ipfs/provider
+   * curl -H "Content-Type: application/json" -H "x-provider-admin-token: $IPFS_PROVIDER_ADMIN_TOKEN" -X POST -d '{ "provider": "QmXtHADckCmT6jodpAgn3TcDQWjC29gQd2fKKHDTpo8DJT" }' localhost:5015/ipfs/provider
    *
    * @apiSuccess {Boolean} success True when the provider was selected.
-   * @apiError (422) UnprocessableEntity Unknown/undiscovered provider ID, or
-   * the selection is frozen by an environment variable.
+   * @apiError (403) Forbidden Provider switching is disabled because
+   * IPFS_PROVIDER_ADMIN_TOKEN is not set, or the selection is frozen by an
+   * environment variable.
+   * @apiError (401) Unauthorized A token is required and the request did not
+   * present a matching one.
+   * @apiError (422) UnprocessableEntity Unknown/undiscovered provider ID.
    */
   async postProvider (ctx) {
     try {
       const body = ctx.request.body || {}
       const providerId = body.provider
+
+      // Auth first, and before any freeze check or state change: on a
+      // public/shared consumer this route must be unusable unless the
+      // operator explicitly unlocked it. Nothing is mutated on failure.
+      const auth = authorizeProviderSwitch(ctx, this.config.ipfsProviderAdminToken)
+      if (!auth.ok) {
+        ctx.throw(auth.status, auth.message)
+      }
 
       const ipfsCoordAdapter = this.adapters.ipfs.ipfsCoordAdapter
 

@@ -784,6 +784,8 @@ describe('#IPFS REST API', () => {
   })
 
   describe('#postProvider (C-9)', () => {
+    const ADMIN_TOKEN = 'test-provider-admin-token'
+
     const makeAdapter = (overrides = {}) => ({
       config: { preferredIpfsFileProvider: '' },
       state: { selectedIpfsFileProvider: '' },
@@ -791,6 +793,147 @@ describe('#IPFS REST API', () => {
       isIpfsFileProviderFrozen: sinon.stub().returns(false),
       selectIpfsFileProvider: sinon.stub().resolves(true),
       ...overrides
+    })
+
+    // The runtime switch is latched shut unless a token is configured.
+    // Enable it with a known token for the "unlocked" tests below.
+    beforeEach(() => {
+      uut.config = { ...uut.config, ipfsProviderAdminToken: ADMIN_TOKEN }
+      ctx.request.header['x-provider-admin-token'] = ADMIN_TOKEN
+    })
+
+    it('should be disabled by default when IPFS_PROVIDER_ADMIN_TOKEN is unset (403)', async () => {
+      // Simulate a public/shared consumer with no admin token configured.
+      uut.config = { ...uut.config, ipfsProviderAdminToken: '' }
+
+      const adapter = makeAdapter()
+      sandbox.stub(uut.adapters.ipfs, 'ipfsCoordAdapter').value(adapter)
+      ctx.request.body = { provider: 'QmProvider1' }
+
+      try {
+        await uut.postProvider(ctx)
+
+        assert.fail('Unexpected result')
+      } catch (err) {
+        assert.equal(err.status, 403)
+        assert.include(err.message, 'provider switching disabled')
+        assert.include(err.message, 'IPFS_PROVIDER_ADMIN_TOKEN')
+
+        // No state change on failure.
+        assert.isFalse(adapter.selectIpfsFileProvider.called)
+        assert.equal(adapter.state.selectedIpfsFileProvider, '')
+      }
+    })
+
+    it('should stay disabled when the token is only whitespace (403)', async () => {
+      uut.config = { ...uut.config, ipfsProviderAdminToken: '   ' }
+
+      const adapter = makeAdapter()
+      sandbox.stub(uut.adapters.ipfs, 'ipfsCoordAdapter').value(adapter)
+      ctx.request.body = { provider: 'QmProvider1' }
+
+      try {
+        await uut.postProvider(ctx)
+
+        assert.fail('Unexpected result')
+      } catch (err) {
+        assert.equal(err.status, 403)
+        assert.include(err.message, 'provider switching disabled')
+        assert.isFalse(adapter.selectIpfsFileProvider.called)
+      }
+    })
+
+    it('should accept the token in the x-provider-admin-token header', async () => {
+      const selectStub = sinon.stub().resolves(true)
+      sandbox.stub(uut.adapters.ipfs, 'ipfsCoordAdapter').value(makeAdapter({
+        selectIpfsFileProvider: selectStub
+      }))
+      ctx.request.body = { provider: 'QmProvider1' }
+
+      await uut.postProvider(ctx)
+
+      assert.equal(ctx.status, 200)
+      assert.deepEqual(ctx.body, { success: true })
+      assert.isTrue(selectStub.calledOnceWith('QmProvider1'))
+    })
+
+    it('should accept the token as an Authorization Bearer header', async () => {
+      delete ctx.request.header['x-provider-admin-token']
+      ctx.request.header.authorization = `Bearer ${ADMIN_TOKEN}`
+
+      const selectStub = sinon.stub().resolves(true)
+      sandbox.stub(uut.adapters.ipfs, 'ipfsCoordAdapter').value(makeAdapter({
+        selectIpfsFileProvider: selectStub
+      }))
+      ctx.request.body = { provider: 'QmProvider1' }
+
+      await uut.postProvider(ctx)
+
+      assert.equal(ctx.status, 200)
+      assert.deepEqual(ctx.body, { success: true })
+      assert.isTrue(selectStub.calledOnceWith('QmProvider1'))
+    })
+
+    it('should return 401 when no token is presented', async () => {
+      delete ctx.request.header['x-provider-admin-token']
+
+      const adapter = makeAdapter()
+      sandbox.stub(uut.adapters.ipfs, 'ipfsCoordAdapter').value(adapter)
+      ctx.request.body = { provider: 'QmProvider1' }
+
+      try {
+        await uut.postProvider(ctx)
+
+        assert.fail('Unexpected result')
+      } catch (err) {
+        assert.equal(err.status, 401)
+        assert.include(err.message, 'invalid or missing provider admin token')
+
+        // No state change on failure.
+        assert.isFalse(adapter.selectIpfsFileProvider.called)
+        assert.equal(adapter.state.selectedIpfsFileProvider, '')
+      }
+    })
+
+    it('should return 401 when the token is wrong', async () => {
+      ctx.request.header['x-provider-admin-token'] = 'wrong-token'
+
+      const adapter = makeAdapter()
+      sandbox.stub(uut.adapters.ipfs, 'ipfsCoordAdapter').value(adapter)
+      ctx.request.body = { provider: 'QmProvider1' }
+
+      try {
+        await uut.postProvider(ctx)
+
+        assert.fail('Unexpected result')
+      } catch (err) {
+        assert.equal(err.status, 401)
+
+        // Same message as a missing token: no validity oracle.
+        assert.include(err.message, 'invalid or missing provider admin token')
+
+        // No state change on failure.
+        assert.isFalse(adapter.selectIpfsFileProvider.called)
+        assert.equal(adapter.state.selectedIpfsFileProvider, '')
+      }
+    })
+
+    it('should return 401 when the Bearer token is wrong', async () => {
+      delete ctx.request.header['x-provider-admin-token']
+      ctx.request.header.authorization = 'Bearer wrong-token'
+
+      const adapter = makeAdapter()
+      sandbox.stub(uut.adapters.ipfs, 'ipfsCoordAdapter').value(adapter)
+      ctx.request.body = { provider: 'QmProvider1' }
+
+      try {
+        await uut.postProvider(ctx)
+
+        assert.fail('Unexpected result')
+      } catch (err) {
+        assert.equal(err.status, 401)
+        assert.isFalse(adapter.selectIpfsFileProvider.called)
+      }
     })
 
     it('should refuse to switch when the selection is frozen by env', async () => {
