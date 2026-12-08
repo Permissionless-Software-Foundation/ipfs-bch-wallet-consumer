@@ -410,6 +410,64 @@ class IpfsUseCases {
     }
   }
 
+  // Given a BCH payment txid, return the pin claim that payment bought, as
+  // held by the selected ipfs-file-pin-service. The document is the same one
+  // the provider serves from its own GET /ipfs/pin-by-payment/:txid
+  // (schemaVersion, paymentTxid, cid, claimTxid, pinStatus, pinned, paid, ...)
+  // and it is relayed untouched, so direct and relayed documents stay
+  // field-identical apart from the JSON-RPC envelope keys.
+  async getPinByPayment (inObj = {}) {
+    try {
+      const { txid } = inObj
+
+      if (!txid) {
+        const err = new Error('txid is undefined')
+        err.status = 422
+        throw err
+      }
+
+      // Fail fast, with a server-side status, if this node has not yet
+      // selected a provider.
+      const selectedProvider = this.adapters.ipfs.ipfsCoordAdapter.state.selectedIpfsFileProvider
+      if (!selectedProvider) {
+        const err = new Error('No IPFS File Pin Service provider available yet. Try again in a few seconds.')
+        err.status = 503
+        throw err
+      }
+
+      const pin = await this.adapters.ipfsFiles.getPinByPayment({ txid })
+
+      // No document at all: the RPC timed out, or the provider does not answer
+      // this endpoint yet (it may predate the route). Either way it is a
+      // gateway-side failure, so do not claim the payment txid is unknown.
+      if (!pin || typeof pin !== 'object') {
+        const err = new Error(`ipfs-file-pin-service instance ${selectedProvider} did not return a pin-by-payment document for txid ${txid}. Try again in a few seconds.`)
+        err.status = 502
+        throw err
+      }
+
+      // Pass a provider rejection through instead of masking it as a record.
+      if (pin.success === false) {
+        throw this.relayError(pin, 502)
+      }
+
+      // A document without a payment txid is not a pin-by-payment record. The
+      // provider's own REST route answers "not found" for an unknown payment
+      // txid, so 404 as well. Both the canonical `paymentTxid` and the frozen
+      // wire/DB key `proofOfBurnTxid` satisfy this guard.
+      if (!pin.paymentTxid && !pin.proofOfBurnTxid) {
+        const err = new Error(`No pin claim found for payment txid ${txid}.`)
+        err.status = 404
+        throw err
+      }
+
+      return pin
+    } catch (err) {
+      console.error('Error in ipfs-use-cases.js/getPinByPayment(): ', err.message)
+      throw err
+    }
+  }
+
   // Convert a pin-service error document (as returned by its JSON-RPC router
   // catch block: { success: false, status, message }) into an Error carrying
   // the matching HTTP status.

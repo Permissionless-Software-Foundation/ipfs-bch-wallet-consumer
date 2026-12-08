@@ -326,6 +326,60 @@ class IpfsFilesAdapter {
     }
   }
 
+  // Given a BCH payment txid, ask the selected ipfs-file-pin-service for the
+  // pin claim that payment bought: the same document its own
+  // GET /ipfs/pin-by-payment/:txid returns (schemaVersion, paymentTxid,
+  // proofOfBurnTxid, cid, claimTxid, pinStatus, pinned, paid, ...).
+  //
+  // The payment txid is the canonical 1:1 pin key (PS010 F9), and the
+  // pin-service stores it under its historical wire key `proofOfBurnTxid`.
+  async getPinByPayment (inObj = {}) {
+    try {
+      const { txid } = inObj
+
+      // Input validation.
+      if (!txid || typeof txid !== 'string') {
+        throw new Error('getPinByPayment() txid input must be a string.')
+      }
+
+      // Throw an error if this IPFS node has not yet made a connection to a
+      // wallet service provider.
+      const selectedProvider =
+        this.ipfs.ipfsCoordAdapter.state.selectedIpfsFileProvider
+      if (!selectedProvider) {
+        throw new Error('No IPFS File Pin Service provider available yet.')
+      }
+
+      const rpcData = {
+        endpoint: 'getPinByPayment',
+        txid
+      }
+
+      // Generate a UUID for the call.
+      const rpcId = this.uid()
+
+      // Generate a JSON RPC command.
+      const cmd = this.jsonrpc.request(rpcId, 'file-pin', rpcData)
+      const cmdStr = JSON.stringify(cmd)
+
+      // Send the RPC command to selected wallet service.
+      const thisNode = this.ipfs.ipfsCoordAdapter.ipfsCoord.thisNode
+      await this.ipfs.ipfsCoordAdapter.ipfsCoord.useCases.peer.sendPrivateMessage(
+        selectedProvider,
+        cmdStr,
+        thisNode
+      )
+
+      // Wait for data to come back from the wallet service.
+      const data = await this.waitForRPCResponse(rpcId)
+
+      return data
+    } catch (err) {
+      wlogger.error('Error in adapters/files/getPinByPayment()')
+      throw err
+    }
+  }
+
   // Returns a promise that resolves to data when the RPC response is recieved.
   async waitForRPCResponse (rpcId) {
     try {

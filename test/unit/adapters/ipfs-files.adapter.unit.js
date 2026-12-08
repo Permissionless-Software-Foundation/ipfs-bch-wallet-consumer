@@ -390,4 +390,99 @@ describe('#IPFS-Files', () => {
       }
     })
   })
+
+  describe('#getPinByPayment (PR 2)', () => {
+    const txid = '52dd6c80fbdc93c79b2421fe3cb5e610f9ab41da629acc5fdf2943776445f6a9'
+
+    it('should request the payment-keyed pin record from the selected provider over IPFS', async () => {
+      uut.ipfs.ipfsCoordAdapter.state.selectedIpfsFileProvider = mockData.peers[0]
+      const sendStub = sandbox
+        .stub(uut.ipfs.ipfsCoordAdapter.ipfsCoord.useCases.peer, 'sendPrivateMessage')
+        .resolves()
+
+      const pin = {
+        schemaVersion: 1,
+        paymentTxid: txid,
+        proofOfBurnTxid: txid,
+        cid: 'bafkreigdjrcalphehng2fu7wa3ko3z6hzxn3guij3pficgwjjmi74sci44',
+        pinStatus: 'pinned',
+        pinned: true
+      }
+      sandbox.stub(uut, 'waitForRPCResponse').resolves(pin)
+
+      const result = await uut.getPinByPayment({ txid })
+
+      // The provider document is returned untouched.
+      assert.deepEqual(result, pin)
+
+      assert.isTrue(sendStub.calledOnce)
+      assert.equal(sendStub.firstCall.args[0], mockData.peers[0])
+
+      const cmd = JSON.parse(sendStub.firstCall.args[1])
+      assert.equal(cmd.method, 'file-pin')
+      assert.equal(cmd.params.endpoint, 'getPinByPayment')
+      assert.equal(cmd.params.txid, txid)
+    })
+
+    it('should build a { endpoint, txid } RPC payload', async () => {
+      uut.ipfs.ipfsCoordAdapter.state.selectedIpfsFileProvider = mockData.peers[0]
+      const sendStub = sandbox
+        .stub(uut.ipfs.ipfsCoordAdapter.ipfsCoord.useCases.peer, 'sendPrivateMessage')
+        .resolves()
+      sandbox.stub(uut, 'waitForRPCResponse').resolves({ success: false, status: 404 })
+
+      await uut.getPinByPayment({ txid })
+
+      const cmd = JSON.parse(sendStub.firstCall.args[1])
+      assert.deepEqual(cmd.params, { endpoint: 'getPinByPayment', txid })
+    })
+
+    it('should return a provider rejection untouched', async () => {
+      uut.ipfs.ipfsCoordAdapter.state.selectedIpfsFileProvider = mockData.peers[0]
+      sandbox
+        .stub(uut.ipfs.ipfsCoordAdapter.ipfsCoord.useCases.peer, 'sendPrivateMessage')
+        .resolves()
+
+      const verdict = {
+        success: false,
+        status: 404,
+        message: `No pin claim is backed by payment txid ${txid}.`,
+        endpoint: 'getPinByPayment'
+      }
+      sandbox.stub(uut, 'waitForRPCResponse').resolves(verdict)
+
+      const result = await uut.getPinByPayment({ txid })
+
+      assert.deepEqual(result, verdict)
+    })
+
+    it('should handle error if no txid is provided', async () => {
+      try {
+        await uut.getPinByPayment()
+        assert.fail('Unexpected code path')
+      } catch (err) {
+        assert.include(err.message, 'getPinByPayment() txid input must be a string.')
+      }
+    })
+
+    it('should handle error if the txid is not a string', async () => {
+      try {
+        await uut.getPinByPayment({ txid: 123 })
+        assert.fail('Unexpected code path')
+      } catch (err) {
+        assert.include(err.message, 'getPinByPayment() txid input must be a string.')
+      }
+    })
+
+    it('should handle error if no provider is selected', async () => {
+      uut.ipfs.ipfsCoordAdapter.state.selectedIpfsFileProvider = null
+
+      try {
+        await uut.getPinByPayment({ txid })
+        assert.fail('Unexpected code path')
+      } catch (err) {
+        assert.include(err.message, 'No IPFS File Pin Service provider available yet.')
+      }
+    })
+  })
 })
