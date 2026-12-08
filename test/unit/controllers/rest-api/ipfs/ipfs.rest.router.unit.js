@@ -197,20 +197,40 @@ describe('#IPFS-REST-Router', () => {
       assert.isTrue(controllerStub.calledOnce)
     })
 
-    it('should reject a malformed txid before relaying', async () => {
+    it('should reject a malformed txid with a JSON 422 envelope before relaying', async () => {
       const controllerStub = sandbox.stub(uut.ipfsRESTController, 'getPinByPayment').resolves()
 
       const ctx = mockContext()
       ctx.params = { txid: 'abc' }
 
-      try {
-        await uut.getPinByPayment(ctx)
-        assert.fail('Unexpected result')
-      } catch (err) {
-        assert.equal(err.status, 422)
-        assert.include(err.message, 'txid')
-        assert.isFalse(controllerStub.called)
-      }
+      const result = await uut.getPinByPayment(ctx)
+
+      assert.isFalse(result)
+      assert.isFalse(controllerStub.called)
+      assert.equal(ctx.status, 422)
+      assert.deepEqual(ctx.body, {
+        success: false,
+        status: 422,
+        message: 'txid must be a 64-character hex transaction ID.'
+      })
+    })
+
+    it('should reject a missing txid with a JSON 422 envelope before relaying', async () => {
+      const controllerStub = sandbox.stub(uut.ipfsRESTController, 'getPinByPayment').resolves()
+
+      const ctx = mockContext()
+      ctx.params = {}
+
+      const result = await uut.getPinByPayment(ctx)
+
+      assert.isFalse(result)
+      assert.isFalse(controllerStub.called)
+      assert.equal(ctx.status, 422)
+      assert.deepEqual(ctx.body, {
+        success: false,
+        status: 422,
+        message: 'txid must be a non-empty string.'
+      })
     })
 
     it('should register GET /ipfs/pin-by-payment/:txid behind the pin-read budget', () => {

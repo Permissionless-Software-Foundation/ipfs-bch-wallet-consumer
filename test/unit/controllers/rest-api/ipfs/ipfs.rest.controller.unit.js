@@ -1095,47 +1095,98 @@ describe('#IPFS REST API', () => {
       assert.equal(ctx.body.pinStatus, 'pinned')
     })
 
-    it('should return 404 when the provider holds no record for the payment txid', async () => {
+    it('should return a JSON 404 envelope when the provider holds no record for the payment txid', async () => {
       const err = new Error(`No pin claim found for payment txid ${txid}.`)
       err.status = 404
       sandbox.stub(uut.useCases.ipfs, 'getPinByPayment').rejects(err)
       ctx.params = { txid }
 
-      try {
-        await uut.getPinByPayment(ctx)
-        assert.fail('Unexpected result')
-      } catch (err) {
-        assert.equal(err.status, 404)
-        assert.include(err.message, 'No pin claim found')
-      }
+      await uut.getPinByPayment(ctx)
+
+      assert.equal(ctx.status, 404)
+      assert.deepEqual(ctx.body, {
+        success: false,
+        status: 404,
+        message: `No pin claim found for payment txid ${txid}.`
+      })
     })
 
-    it('should return 502 when the provider returns no document', async () => {
+    it('should return a JSON 502 envelope when the provider returns no document', async () => {
       const err = new Error('did not return a pin-by-payment document')
       err.status = 502
       sandbox.stub(uut.useCases.ipfs, 'getPinByPayment').rejects(err)
       ctx.params = { txid }
 
-      try {
-        await uut.getPinByPayment(ctx)
-        assert.fail('Unexpected result')
-      } catch (err) {
-        assert.equal(err.status, 502)
-        assert.include(err.message, 'did not return a pin-by-payment document')
-      }
+      await uut.getPinByPayment(ctx)
+
+      assert.equal(ctx.status, 502)
+      assert.deepEqual(ctx.body, {
+        success: false,
+        status: 502,
+        message: 'did not return a pin-by-payment document'
+      })
     })
 
-    it('should return 422 status on biz logic error', async () => {
+    it('should return a JSON 503 envelope when no provider is selected yet', async () => {
+      const err = new Error('No IPFS File Pin Service provider available yet. Try again in a few seconds.')
+      err.status = 503
+      sandbox.stub(uut.useCases.ipfs, 'getPinByPayment').rejects(err)
+      ctx.params = { txid }
+
+      await uut.getPinByPayment(ctx)
+
+      assert.equal(ctx.status, 503)
+      assert.deepEqual(ctx.body, {
+        success: false,
+        status: 503,
+        message: 'No IPFS File Pin Service provider available yet. Try again in a few seconds.'
+      })
+    })
+
+    it('should return a JSON 422 envelope when the txid is missing', async () => {
+      const err = new Error('txid is undefined')
+      err.status = 422
+      sandbox.stub(uut.useCases.ipfs, 'getPinByPayment').rejects(err)
+      ctx.params = { txid }
+
+      await uut.getPinByPayment(ctx)
+
+      assert.equal(ctx.status, 422)
+      assert.deepEqual(ctx.body, {
+        success: false,
+        status: 422,
+        message: 'txid is undefined'
+      })
+    })
+
+    it('should return a JSON 422 envelope on biz logic error without a status', async () => {
       sandbox.stub(uut.useCases.ipfs, 'getPinByPayment').rejects(new Error('test error'))
       ctx.params = { txid }
 
-      try {
-        await uut.getPinByPayment(ctx)
-        assert.fail('Unexpected result')
-      } catch (err) {
-        assert.equal(err.status, 422)
-        assert.include(err.message, 'test error')
-      }
+      await uut.getPinByPayment(ctx)
+
+      assert.equal(ctx.status, 422)
+      assert.deepEqual(ctx.body, {
+        success: false,
+        status: 422,
+        message: 'test error'
+      })
+    })
+
+    it('should fall back to a default message when the error carries none', async () => {
+      const err = new Error('')
+      err.status = 502
+      sandbox.stub(uut.useCases.ipfs, 'getPinByPayment').rejects(err)
+      ctx.params = { txid }
+
+      await uut.getPinByPayment(ctx)
+
+      assert.equal(ctx.status, 502)
+      assert.deepEqual(ctx.body, {
+        success: false,
+        status: 502,
+        message: 'The ipfs-file-pin-service returned an error.'
+      })
     })
   })
 })

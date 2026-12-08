@@ -575,6 +575,9 @@ class IpfsRESTControllerLib {
    * @apiError (404) NotFound The provider holds no pin claim for this payment txid.
    * @apiError (503) ServiceUnavailable No provider is selected yet.
    * @apiError (502) BadGateway The provider did not return a pin-by-payment document.
+   *
+   * @apiErrorExample {json} Error envelope:
+   *     { "success": false, "status": 404, "message": "No pin claim found for payment txid ..." }
    */
   async getPinByPayment (ctx) {
     try {
@@ -585,7 +588,19 @@ class IpfsRESTControllerLib {
       ctx.body = pin
     } catch (err) {
       wlogger.error('Error in ipfs/controller.js/getPinByPayment(): ', err.message)
-      this.handleError(ctx, err)
+
+      // The use case throws Errors carrying an HTTP status (404 unknown
+      // payment txid, 422 malformed/missing txid, 503 no provider selected,
+      // 502 relay failure). Answer with a JSON error envelope instead of
+      // handleError(), which ctx.throw()s and makes Koa render a plain-text
+      // body that HTTP clients cannot parse as JSON.
+      const status = err.status || 422
+      ctx.status = status
+      ctx.body = {
+        success: false,
+        status,
+        message: err.message || 'The ipfs-file-pin-service returned an error.'
+      }
     }
   }
 

@@ -122,9 +122,22 @@ class IpfsRouter {
   }
 
   // Public /ipfs/pin-by-payment/:txid route: rate limit and validate the
-  // payment txid before relaying to the pin-service.
+  // payment txid before relaying to the pin-service. Malformed txids answer in
+  // the same JSON error envelope as the controller (see getPinByPayment() in
+  // controller.js) instead of ctx.throw()'s plain-text body.
   async getPinByPayment (ctx, next) {
-    await this.validators.ensureTxidParam(ctx)
+    try {
+      await this.validators.ensureTxidParam(ctx)
+    } catch (err) {
+      const status = err.status || 422
+      ctx.status = status
+      ctx.body = {
+        success: false,
+        status,
+        message: err.message || 'txid must be a 64-character hex transaction ID.'
+      }
+      return false
+    }
 
     await this.ipfsRESTController.getPinByPayment(ctx, next)
     return true
