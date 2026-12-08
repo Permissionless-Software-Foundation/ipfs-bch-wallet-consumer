@@ -52,6 +52,7 @@ class IpfsRouter {
     this.pinClaim = this.pinClaim.bind(this)
     this.pinReadRateLimitMw = this.pinReadRateLimitMw.bind(this)
     this.getPinStatus = this.getPinStatus.bind(this)
+    this.getPinByPayment = this.getPinByPayment.bind(this)
 
     // Instantiate the router and set the base route.
     const baseUrl = '/ipfs'
@@ -82,6 +83,7 @@ class IpfsRouter {
     this.router.get('/pins/:page', this.ipfsRESTController.getPins)
     this.router.get('/payment-address', this.pinReadRateLimitMw, this.ipfsRESTController.getPaymentAddress)
     this.router.get('/pin-status/:cid', this.pinReadRateLimitMw, this.getPinStatus)
+    this.router.get('/pin-by-payment/:txid', this.pinReadRateLimitMw, this.getPinByPayment)
     this.router.get('/cid2json/:cid', this.ipfsRESTController.cid2json)
     this.router.post('/pin-claim', this.pinClaim)
     // Attach the Controller routes to the Koa app.
@@ -116,6 +118,15 @@ class IpfsRouter {
     await this.validators.ensureCidParam(ctx)
 
     await this.ipfsRESTController.getPinStatus(ctx, next)
+    return true
+  }
+
+  // Public /ipfs/pin-by-payment/:txid route: rate limit and validate the
+  // payment txid before relaying to the pin-service.
+  async getPinByPayment (ctx, next) {
+    await this.validators.ensureTxidParam(ctx)
+
+    await this.ipfsRESTController.getPinByPayment(ctx, next)
     return true
   }
 }

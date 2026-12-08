@@ -47,6 +47,7 @@ class IpfsRESTControllerLib {
     this.getPins = this.getPins.bind(this)
     this.getPaymentAddress = this.getPaymentAddress.bind(this)
     this.getPinStatus = this.getPinStatus.bind(this)
+    this.getPinByPayment = this.getPinByPayment.bind(this)
     this.cid2json = this.cid2json.bind(this)
     this.downloadFile = this.downloadFile.bind(this)
     this.pinClaim = this.pinClaim.bind(this)
@@ -519,6 +520,71 @@ class IpfsRESTControllerLib {
       ctx.body = pinStatus
     } catch (err) {
       wlogger.error('Error in ipfs/controller.js/getPinStatus(): ', err.message)
+      this.handleError(ctx, err)
+    }
+  }
+
+  /**
+   * @api {get} /ipfs/pin-by-payment/:txid Get the pin claim backed by a payment txid
+   * @apiPermission public
+   * @apiName GetPinByPayment
+   * @apiGroup REST IPFS
+   * @apiDescription Returns the pin claim that a BCH payment txid bought, held
+   * by the selected ipfs-file-pin-service and relayed over IPFS. The document
+   * is the same one the provider serves from its own
+   * /ipfs/pin-by-payment/:txid, so a payment txid can be checked for the CID it
+   * pinned (and whether that CID is pinned) without a browser.
+   *
+   * `pinStatus` is the discriminator to branch on: `pinned`, `awaiting-pin`,
+   * `pending` or `rejected`. Do not read the JSON-RPC envelope `status` field
+   * (always 200) as the pin state.
+   *
+   * @apiParam {String} txid BCH payment txid (64 hex characters, case-insensitive).
+   *
+   * @apiExample Example usage:
+   * curl -H "Content-Type: application/json" -X GET localhost:5001/ipfs/pin-by-payment/52dd6c80fbdc93c79b2421fe3cb5e610f9ab41da629acc5fdf2943776445f6a9
+   *
+   * @apiSuccess {Number} schemaVersion Document schema version (currently 1).
+   * @apiSuccess {String} paymentTxid The payment that bought the pin.
+   * @apiSuccess {String} proofOfBurnTxid Same value, under the pin-service wire/DB key.
+   * @apiSuccess {String} cid CID this payment pinned.
+   * @apiSuccess {String} filename Claimed filename (not trusted content).
+   * @apiSuccess {String} claimTxid Claim OP_RETURN txid that names the payment.
+   * @apiSuccess {String} pinStatus One of pinned | awaiting-pin | pending | rejected.
+   * @apiSuccess {Boolean} validClaim Whether the claim was validated (null = not yet evaluated).
+   * @apiSuccess {Boolean} dataPinned Whether the provider holds the bytes.
+   * @apiSuccess {Boolean} pinned Alias of dataPinned.
+   * @apiSuccess {Number} satsPaid Satoshis the payment paid to payoutAddress.
+   * @apiSuccess {Number} paid Alias of satsPaid.
+   * @apiSuccess {String} payoutAddress Address the payment was validated against.
+   * @apiSuccess {String} paymentKind bch-payment (Phase 1) or bch-pool (registry tier).
+   * @apiSuccess {String} address Claim submitter address.
+   * @apiSuccess {Number} [fileSize] Size of the file in bytes.
+   * @apiSuccess {Number} recordTime Claim intake time, ms epoch.
+   * @apiSuccess {Number} time Alias of recordTime.
+   * @apiSuccess {String} recordedAt recordTime as an ISO 8601 UTC timestamp.
+   * @apiSuccess {String} [lighthouseStatus] Lighthouse mirror state.
+   * @apiSuccess {String} [lighthouseCid] CID confirmed on Lighthouse.
+   * @apiSuccess {String} downloadLink Provider download link for the CID.
+   * @apiSuccess {String} viewLink Provider view link for the CID.
+   * @apiSuccess {String} [registryTxid] Registry epoch announcement txid, when pool-tier.
+   * @apiSuccess {Number} [epochValidFromHeight] Registry epoch start height, when pool-tier.
+   * @apiSuccess {Number} [epochSatsPerMb] Rate in force when the claim was accepted.
+   *
+   * @apiError (422) UnprocessableEntity The txid is not 64 hex characters.
+   * @apiError (404) NotFound The provider holds no pin claim for this payment txid.
+   * @apiError (503) ServiceUnavailable No provider is selected yet.
+   * @apiError (502) BadGateway The provider did not return a pin-by-payment document.
+   */
+  async getPinByPayment (ctx) {
+    try {
+      const { txid } = ctx.params
+
+      const pin = await this.useCases.ipfs.getPinByPayment({ txid })
+
+      ctx.body = pin
+    } catch (err) {
+      wlogger.error('Error in ipfs/controller.js/getPinByPayment(): ', err.message)
       this.handleError(ctx, err)
     }
   }

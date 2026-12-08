@@ -21,6 +21,7 @@ import jwt from 'jsonwebtoken'
 import wlogger from '../../../adapters/wlogger.js'
 import { validatePinClaimBody } from './pin-claim-validation.js'
 import { validateCidParam } from './cid-validation.js'
+import { validateTxidParam } from './txid-validation.js'
 
 let _this
 
@@ -207,6 +208,28 @@ class Validators {
       }
 
       validateCidParam(ctx.params.cid)
+
+      return true
+    } catch (error) {
+      const status = error.status || 422
+
+      // If no Koa context was supplied there is nothing to write the error to.
+      if (!ctx || typeof ctx.throw !== 'function') throw error
+
+      ctx.status = status
+      ctx.throw(status, error.message)
+    }
+  }
+
+  // Validate the :txid path parameter of a public /ipfs route before the value
+  // is relayed to the pin-service over IPFS.
+  async ensureTxidParam (ctx) {
+    try {
+      if (!ctx || !ctx.params) {
+        throw new Error('ctx.params is required')
+      }
+
+      validateTxidParam(ctx.params.txid)
 
       return true
     } catch (error) {
