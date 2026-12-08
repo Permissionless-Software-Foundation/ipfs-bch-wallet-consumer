@@ -393,4 +393,105 @@ describe('#Validators', () => {
       }
     })
   })
+
+  describe('#ensureTxidParam (PR 2)', () => {
+    const txid = '52dd6c80fbdc93c79b2421fe3cb5e610f9ab41da629acc5fdf2943776445f6a9'
+
+    it('should return true for a 64-character hex txid', async () => {
+      ctx.params = { txid }
+
+      const result = await uut.ensureTxidParam(ctx)
+
+      assert.isTrue(result)
+    })
+
+    it('should return true for an UPPERCASE txid (the pin-service normalizes case)', async () => {
+      ctx.params = { txid: txid.toUpperCase() }
+
+      const result = await uut.ensureTxidParam(ctx)
+
+      assert.isTrue(result)
+    })
+
+    it('should throw a 422 error for a missing txid', async () => {
+      ctx.params = {}
+
+      try {
+        await uut.ensureTxidParam(ctx)
+        assert.fail('Unexpected result')
+      } catch (err) {
+        assert.equal(err.status, 422)
+        assert.include(err.message, 'txid must be a non-empty string.')
+      }
+    })
+
+    it('should throw a 422 error for an empty txid', async () => {
+      ctx.params = { txid: '' }
+
+      try {
+        await uut.ensureTxidParam(ctx)
+        assert.fail('Unexpected result')
+      } catch (err) {
+        assert.equal(err.status, 422)
+        assert.include(err.message, 'txid must be a non-empty string.')
+      }
+    })
+
+    it('should throw a 422 error for a non-string txid', async () => {
+      ctx.params = { txid: 12345 }
+
+      try {
+        await uut.ensureTxidParam(ctx)
+        assert.fail('Unexpected result')
+      } catch (err) {
+        assert.equal(err.status, 422)
+        assert.include(err.message, 'txid must be a non-empty string.')
+      }
+    })
+
+    it('should throw a 422 error for a short txid', async () => {
+      ctx.params = { txid: 'abc' }
+
+      try {
+        await uut.ensureTxidParam(ctx)
+        assert.fail('Unexpected result')
+      } catch (err) {
+        assert.equal(err.status, 422)
+        assert.include(err.message, 'txid must be a 64-character hex transaction ID.')
+      }
+    })
+
+    it('should throw a 422 error for a non-hex txid of the right length', async () => {
+      ctx.params = { txid: 'g'.repeat(64) }
+
+      try {
+        await uut.ensureTxidParam(ctx)
+        assert.fail('Unexpected result')
+      } catch (err) {
+        assert.equal(err.status, 422)
+        assert.include(err.message, 'txid must be a 64-character hex transaction ID.')
+      }
+    })
+
+    it('should throw a 422 error for a txid containing whitespace', async () => {
+      ctx.params = { txid: `${txid} ` }
+
+      try {
+        await uut.ensureTxidParam(ctx)
+        assert.fail('Unexpected result')
+      } catch (err) {
+        assert.equal(err.status, 422)
+        assert.include(err.message, 'txid must be a 64-character hex transaction ID.')
+      }
+    })
+
+    it('should throw an error if no params are passed in', async () => {
+      try {
+        await uut.ensureTxidParam({})
+        assert.fail('Unexpected result')
+      } catch (err) {
+        assert.include(err.message, 'ctx.params is required')
+      }
+    })
+  })
 })

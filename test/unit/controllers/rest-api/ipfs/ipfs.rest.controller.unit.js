@@ -1061,4 +1061,81 @@ describe('#IPFS REST API', () => {
       }
     })
   })
+
+  describe('#getPinByPayment (PR 2)', () => {
+    const txid = '52dd6c80fbdc93c79b2421fe3cb5e610f9ab41da629acc5fdf2943776445f6a9'
+    const paymentRecord = {
+      schemaVersion: 1,
+      success: true,
+      paymentTxid: txid,
+      proofOfBurnTxid: txid,
+      cid: 'bafkreigdjrcalphehng2fu7wa3ko3z6hzxn3guij3pficgwjjmi74sci44',
+      filename: 'c8-paid-trial.txt',
+      claimTxid: 'f7883287aac6eb6e4158b5ccd5032b1c3a94eff2a877d4a7ba1429f595f94bad',
+      pinStatus: 'pinned',
+      validClaim: true,
+      dataPinned: true,
+      pinned: true,
+      satsPaid: 546,
+      paid: 546,
+      endpoint: 'getPinByPayment',
+      status: 200,
+      message: 'pin claim backed by this payment txid'
+    }
+
+    it('should return the provider payment-keyed document untouched', async () => {
+      sandbox.stub(uut.useCases.ipfs, 'getPinByPayment').resolves(paymentRecord)
+      ctx.params = { txid }
+
+      await uut.getPinByPayment(ctx)
+
+      assert.equal(ctx.status, 200)
+      assert.deepEqual(ctx.body, paymentRecord)
+      assert.equal(ctx.body.paymentTxid, txid)
+      assert.equal(ctx.body.pinStatus, 'pinned')
+    })
+
+    it('should return 404 when the provider holds no record for the payment txid', async () => {
+      const err = new Error(`No pin claim found for payment txid ${txid}.`)
+      err.status = 404
+      sandbox.stub(uut.useCases.ipfs, 'getPinByPayment').rejects(err)
+      ctx.params = { txid }
+
+      try {
+        await uut.getPinByPayment(ctx)
+        assert.fail('Unexpected result')
+      } catch (err) {
+        assert.equal(err.status, 404)
+        assert.include(err.message, 'No pin claim found')
+      }
+    })
+
+    it('should return 502 when the provider returns no document', async () => {
+      const err = new Error('did not return a pin-by-payment document')
+      err.status = 502
+      sandbox.stub(uut.useCases.ipfs, 'getPinByPayment').rejects(err)
+      ctx.params = { txid }
+
+      try {
+        await uut.getPinByPayment(ctx)
+        assert.fail('Unexpected result')
+      } catch (err) {
+        assert.equal(err.status, 502)
+        assert.include(err.message, 'did not return a pin-by-payment document')
+      }
+    })
+
+    it('should return 422 status on biz logic error', async () => {
+      sandbox.stub(uut.useCases.ipfs, 'getPinByPayment').rejects(new Error('test error'))
+      ctx.params = { txid }
+
+      try {
+        await uut.getPinByPayment(ctx)
+        assert.fail('Unexpected result')
+      } catch (err) {
+        assert.equal(err.status, 422)
+        assert.include(err.message, 'test error')
+      }
+    })
+  })
 })

@@ -519,4 +519,135 @@ describe('#ipfs-use-cases', () => {
       }
     })
   })
+
+  describe('#getPinByPayment (PR 2)', () => {
+    const txid = '52dd6c80fbdc93c79b2421fe3cb5e610f9ab41da629acc5fdf2943776445f6a9'
+    const paymentRecord = {
+      schemaVersion: 1,
+      success: true,
+      paymentTxid: txid,
+      proofOfBurnTxid: txid,
+      cid: 'bafkreigdjrcalphehng2fu7wa3ko3z6hzxn3guij3pficgwjjmi74sci44',
+      pinStatus: 'pinned',
+      pinned: true,
+      dataPinned: true,
+      paid: 546,
+      satsPaid: 546,
+      endpoint: 'getPinByPayment',
+      status: 200,
+      message: 'pin claim backed by this payment txid'
+    }
+
+    it('should relay the provider document untouched', async () => {
+      const stub = sandbox.stub(uut.adapters.ipfsFiles, 'getPinByPayment').resolves(paymentRecord)
+
+      const result = await uut.getPinByPayment({ txid })
+
+      // No re-shaping: direct and relayed documents stay field-identical.
+      assert.deepEqual(result, paymentRecord)
+      assert.strictEqual(result, paymentRecord)
+      assert.isTrue(stub.calledOnceWith({ txid }))
+    })
+
+    it('should throw a 422 when the txid is missing', async () => {
+      try {
+        await uut.getPinByPayment({})
+        assert.fail('Unexpected result')
+      } catch (err) {
+        assert.equal(err.status, 422)
+        assert.include(err.message, 'txid is undefined')
+      }
+    })
+
+    it('should throw a 503 when no provider has been selected yet', async () => {
+      uut.adapters.ipfs.ipfsCoordAdapter.state.selectedIpfsFileProvider = null
+
+      try {
+        await uut.getPinByPayment({ txid })
+        assert.fail('Unexpected result')
+      } catch (err) {
+        assert.equal(err.status, 503)
+        assert.include(err.message, 'No IPFS File Pin Service provider available yet.')
+      }
+    })
+
+    it('should throw a 502 when the provider returns nothing', async () => {
+      sandbox.stub(uut.adapters.ipfsFiles, 'getPinByPayment').resolves(undefined)
+
+      try {
+        await uut.getPinByPayment({ txid })
+        assert.fail('Unexpected result')
+      } catch (err) {
+        assert.equal(err.status, 502)
+        assert.include(err.message, 'did not return a pin-by-payment document')
+      }
+    })
+
+    it('should relay a provider rejection with its status', async () => {
+      sandbox.stub(uut.adapters.ipfsFiles, 'getPinByPayment').resolves({
+        success: false,
+        status: 500,
+        message: 'Internal pin-service error',
+        endpoint: 'getPinByPayment'
+      })
+
+      try {
+        await uut.getPinByPayment({ txid })
+        assert.fail('Unexpected result')
+      } catch (err) {
+        assert.equal(err.status, 500)
+        assert.include(err.message, 'Internal pin-service error')
+      }
+    })
+
+    it('should pass a {success:false,status:404} provider rejection straight through', async () => {
+      sandbox.stub(uut.adapters.ipfsFiles, 'getPinByPayment').resolves({
+        success: false,
+        status: 404,
+        message: `No pin claim is backed by payment txid ${txid}.`,
+        endpoint: 'getPinByPayment'
+      })
+
+      try {
+        await uut.getPinByPayment({ txid })
+        assert.fail('Unexpected result')
+      } catch (err) {
+        assert.equal(err.status, 404)
+        assert.include(err.message, 'No pin claim is backed by payment txid')
+      }
+    })
+
+    it('should answer 404 when the provider returns a document without a payment key', async () => {
+      // e.g. an empty object, or an RPC envelope with no record fields.
+      sandbox.stub(uut.adapters.ipfsFiles, 'getPinByPayment').resolves({})
+
+      try {
+        await uut.getPinByPayment({ txid })
+        assert.fail('Unexpected result')
+      } catch (err) {
+        assert.equal(err.status, 404)
+        assert.include(err.message, `No pin claim found for payment txid ${txid}.`)
+      }
+    })
+
+    it('should accept a document that only carries the frozen wire key proofOfBurnTxid', async () => {
+      const pin = { proofOfBurnTxid: txid, cid: 'bafybeied3zdwdiro7fqytyha2yfband4lwcrtozmf6shynylt3kexh26dq' }
+      sandbox.stub(uut.adapters.ipfsFiles, 'getPinByPayment').resolves(pin)
+
+      const result = await uut.getPinByPayment({ txid })
+
+      assert.deepEqual(result, pin)
+    })
+
+    it('should handle adapter errors', async () => {
+      sandbox.stub(uut.adapters.ipfsFiles, 'getPinByPayment').rejects(new Error('test error'))
+
+      try {
+        await uut.getPinByPayment({ txid })
+        assert.fail('Unexpected result')
+      } catch (err) {
+        assert.include(err.message, 'test error')
+      }
+    })
+  })
 })

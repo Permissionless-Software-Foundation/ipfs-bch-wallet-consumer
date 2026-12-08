@@ -180,6 +180,56 @@ describe('#IPFS-REST-Router', () => {
     })
   })
 
+  describe('#getPinByPayment route middleware (PR 2)', () => {
+    const txid = '52dd6c80fbdc93c79b2421fe3cb5e610f9ab41da629acc5fdf2943776445f6a9'
+
+    it('should validate the txid then relay to the controller', async () => {
+      const validateStub = sandbox.stub(uut.validators, 'ensureTxidParam').resolves(true)
+      const controllerStub = sandbox.stub(uut.ipfsRESTController, 'getPinByPayment').resolves()
+
+      const ctx = mockContext()
+      ctx.params = { txid }
+
+      const result = await uut.getPinByPayment(ctx)
+
+      assert.isTrue(result)
+      assert.isTrue(validateStub.calledOnce)
+      assert.isTrue(controllerStub.calledOnce)
+    })
+
+    it('should reject a malformed txid before relaying', async () => {
+      const controllerStub = sandbox.stub(uut.ipfsRESTController, 'getPinByPayment').resolves()
+
+      const ctx = mockContext()
+      ctx.params = { txid: 'abc' }
+
+      try {
+        await uut.getPinByPayment(ctx)
+        assert.fail('Unexpected result')
+      } catch (err) {
+        assert.equal(err.status, 422)
+        assert.include(err.message, 'txid')
+        assert.isFalse(controllerStub.called)
+      }
+    })
+
+    it('should register GET /ipfs/pin-by-payment/:txid behind the pin-read budget', () => {
+      uut.attach(mockApp)
+
+      const layer = uut.router.stack.find(
+        (l) => l.path === '/ipfs/pin-by-payment/:txid' && l.methods.includes('GET')
+      )
+
+      assert.exists(layer)
+      // Two middleware: pinReadRateLimitMw, then the route handler. Both are
+      // bound in the constructor, hence the `bound ` name prefix.
+      assert.equal(layer.stack.length, 2)
+      assert.include(layer.stack[0].name, 'pinReadRateLimitMw')
+      assert.include(layer.stack[1].name, 'getPinByPayment')
+      assert.deepEqual(layer.paramNames.map((p) => p.name), ['txid'])
+    })
+  })
+
   describe('#getProviders (C-9)', () => {
     it('should route to controller', async () => {
       const spy = sandbox.stub(uut.ipfsRESTController, 'getProviders').resolves(true)
