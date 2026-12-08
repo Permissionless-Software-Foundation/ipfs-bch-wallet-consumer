@@ -106,7 +106,9 @@ curl -s https://free-bch.fullstack.cash/ipfs/pin-by-payment/52dd6c80fbdc93c79b24
 - Errors: `422` malformed txid, `404` no pin claim is backed by this payment
   txid, `503` no provider selected yet, `502` the provider did not return a
   document (unreachable, timed out, or running a release that predates this
-  endpoint).
+  endpoint). Every error status answers with the JSON envelope
+  `{ "success": false, "status": <http status>, "message": "<reason>" }`, so a
+  client can branch on `success` instead of sniffing the content type.
 - The document is an **operator attestation** by the selected pin-service, not a
   proof: it carries the payment and claim txids so the claim can be checked
   independently on a block explorer.
