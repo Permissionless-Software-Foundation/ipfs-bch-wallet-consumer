@@ -90,6 +90,7 @@ describe('#BCH-REST-Router #tx', () => {
       assert.deepEqual(ctx.body, {
         success: false,
         status: 429,
+        code: 'RATE_LIMITED',
         message: 'Too many requests, please try again later.'
       })
       assert.equal(ctx.response.get('Retry-After'), '60')
@@ -126,6 +127,7 @@ describe('#BCH-REST-Router #tx', () => {
       assert.deepEqual(ctx.body, {
         success: false,
         status: 422,
+        code: 'TX_MALFORMED',
         message: 'txid must be a 64-character hex transaction ID.'
       })
     })

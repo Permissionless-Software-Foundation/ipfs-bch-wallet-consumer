@@ -59,6 +59,9 @@ describe('#tx-projection', () => {
       assert.equal(doc.confirmations, 784)
       assert.equal(doc.timestamp, 1796338944)
       assert.equal(doc.timestampIso, '2026-12-03T23:02:24.000Z')
+      // Both raw chain values are exposed alongside the canonical timestamp.
+      assert.equal(doc.time, 1796338944)
+      assert.equal(doc.blocktime, 1796338944)
       assert.equal(doc.size, 259)
       assert.equal(doc.version, 2)
       assert.equal(doc.locktime, 0)
@@ -79,7 +82,8 @@ describe('#tx-projection', () => {
       })
       assert.equal(doc.vout[1].valueSats, 2000)
       assert.equal(doc.vout[2].valueSats, 472050)
-      assert.equal(doc.pinLookup, 'not-pin-payment')
+      assert.equal(doc.pinLookup, 'none-indexed')
+      assert.equal(doc.pinIndexScope, 'single-operator')
       assert.isNull(doc.pin)
     })
 
@@ -126,9 +130,12 @@ describe('#tx-projection', () => {
 
       assert.isNull(doc.height)
       assert.isNull(doc.blockhash)
-      assert.equal(doc.confirmations, 0)
+      // Unknown stays null; 0 is reserved for a real mempool tx upstream says 0.
+      assert.isNull(doc.confirmations)
       assert.isNull(doc.timestamp)
       assert.isNull(doc.timestampIso)
+      assert.isNull(doc.time)
+      assert.isNull(doc.blocktime)
       // Inputs are still resolvable, so the fee is still computed.
       assert.equal(doc.feeSats, 283)
     })
@@ -144,6 +151,32 @@ describe('#tx-projection', () => {
       assert.isNull(doc.vin[0].address)
       assert.isNull(doc.feeSats)
       assert.equal(doc.totalOutSats, 474596)
+    })
+
+    it('should keep null for an unknown output value instead of 0', () => {
+      const unknownOutput = Object.assign({}, paymentTx, {
+        vout: [
+          paymentTx.vout[0],
+          // No value key at all: the relay could not decode the amount.
+          { n: 1, scriptPubKey: paymentTx.vout[1].scriptPubKey }
+        ]
+      })
+
+      const doc = projectTx(unknownOutput)
+
+      assert.isNull(doc.vout[1].valueSats)
+      // A partial sum would understate the total, so the total is null.
+      assert.isNull(doc.totalOutSats)
+      // And an unknown total means an unknown fee, never a guessed one.
+      assert.isNull(doc.feeSats)
+    })
+
+    it('should stay null-not-0 in the chain-only variant for an unknown output value', () => {
+      const doc = projectTx({ txid: PAYMENT_TXID, vout: [{ n: 0 }] }, { includePin: false })
+
+      assert.isNull(doc.vout[0].valueSats)
+      assert.isNull(doc.totalOutSats)
+      assert.notProperty(doc, 'feeSats')
     })
 
     it('should tolerate a document with no inputs or outputs', () => {
@@ -164,7 +197,10 @@ describe('#tx-projection', () => {
       })
 
       assert.deepEqual(doc.vin, [{ txid: null, vout: 0, address: null, valueSats: null }])
-      assert.deepEqual(doc.vout, [{ n: 0, valueSats: 0, type: null, script_hex: null, address: null }])
+      assert.deepEqual(doc.vout, [{ n: 0, valueSats: null, type: null, script_hex: null, address: null }])
+      // One unknown output value makes the total (and the fee) unknown.
+      assert.isNull(doc.totalOutSats)
+      assert.isNull(doc.feeSats)
     })
 
     it('should tolerate a non-object document', () => {
@@ -223,10 +259,12 @@ describe('#tx-projection', () => {
       assert.equal(doc.pin.claimTxid, CLAIM_TXID)
     })
 
-    it('should report not-pin-payment when no record was found', () => {
+    it('should report the scoped negative none-indexed when no record was found', () => {
       const doc = projectTx(paymentTx, { pin: null })
 
-      assert.equal(doc.pinLookup, 'not-pin-payment')
+      assert.equal(doc.pinLookup, 'none-indexed')
+      // The negative is scoped to one operator's receipt index, not the chain.
+      assert.equal(doc.pinIndexScope, 'single-operator')
       assert.isNull(doc.pin)
       assert.notProperty(doc, 'pinError')
     })
@@ -240,7 +278,8 @@ describe('#tx-projection', () => {
 
       const doc = projectTx(paymentTx, { pin: other })
 
-      assert.equal(doc.pinLookup, 'not-pin-payment')
+      assert.equal(doc.pinLookup, 'none-indexed')
+      assert.equal(doc.pinIndexScope, 'single-operator')
       assert.isNull(doc.pin)
     })
 
@@ -264,8 +303,36 @@ describe('#tx-projection', () => {
       const doc = projectTx(paymentTx, { pin: pinRecord, includePin: false })
 
       assert.notProperty(doc, 'pinLookup')
+      assert.notProperty(doc, 'pinIndexScope')
       assert.notProperty(doc, 'pin')
       assert.equal(doc.vout.length, 3)
+    })
+
+    it('should drop provider-resolved inputs and the fee in the ?pin=0 variant', () => {
+      const doc = projectTx(paymentTx, { includePin: false, chainOnly: true })
+
+      // Provider facts: a retry can resolve these, so they are never cached.
+      assert.notProperty(doc, 'feeSats')
+      assert.notProperty(doc.vin[0], 'valueSats')
+      assert.equal(doc.vin.length, 1)
+
+      // Chain facts stay.
+      assert.equal(doc.vin[0].txid, paymentTx.vin[0].txid)
+      assert.equal(doc.vin[0].vout, 0)
+      assert.equal(doc.vin[0].address, paymentTx.vin[0].address)
+      assert.equal(doc.totalOutSats, 474596)
+      assert.equal(doc.vout[0].valueSats, 546)
+      assert.equal(doc.timestamp, 1796338944)
+      assert.equal(doc.time, 1796338944)
+      assert.equal(doc.blocktime, 1796338944)
+      assert.equal(doc.height, 980165)
+    })
+
+    it('should imply chain-only when includePin is false', () => {
+      const doc = projectTx(paymentTx, { includePin: false })
+
+      assert.notProperty(doc, 'feeSats')
+      assert.notProperty(doc.vin[0], 'valueSats')
     })
 
     it('should derive recordedAt from recordTime when the record omits it', () => {
@@ -327,17 +394,49 @@ describe('#tx-projection', () => {
       assert.equal(txEtag(PAYMENT_TXID, pinRecord, false), `"${PAYMENT_TXID}"`)
     })
 
-    it('should key the default variant on the pin record time', () => {
+    it('should key the default variant on the fields a client branches on', () => {
       assert.equal(
         txEtag(PAYMENT_TXID, pinRecord, true),
-        `"${PAYMENT_TXID}:${pinRecord.recordTime}"`
+        `"${PAYMENT_TXID}:${pinRecord.recordTime}:pinned:true:true"`
       )
     })
 
-    it('should use none when no pin record time is available', () => {
+    it('should change the ETag when the pin moves pending -> pinned', () => {
+      const pending = Object.assign({}, pinRecord, {
+        pinStatus: 'pending',
+        dataPinned: false,
+        validClaim: null
+      })
+
+      assert.notEqual(
+        txEtag(PAYMENT_TXID, pending, true),
+        txEtag(PAYMENT_TXID, pinRecord, true)
+      )
+      assert.equal(
+        txEtag(PAYMENT_TXID, pending, true),
+        `"${PAYMENT_TXID}:${pinRecord.recordTime}:pending:false:none"`
+      )
+    })
+
+    it('should change the ETag when dataPinned or validClaim moves', () => {
+      const base = txEtag(PAYMENT_TXID, pinRecord, true)
+      const unpinned = txEtag(PAYMENT_TXID, Object.assign({}, pinRecord, { dataPinned: false }), true)
+      const invalid = txEtag(PAYMENT_TXID, Object.assign({}, pinRecord, { validClaim: false }), true)
+
+      assert.notEqual(base, unpinned)
+      assert.notEqual(base, invalid)
+    })
+
+    it('should use none when there is no pin record at all', () => {
       assert.equal(txEtag(PAYMENT_TXID, null, true), `"${PAYMENT_TXID}:none"`)
-      assert.equal(txEtag(PAYMENT_TXID, {}, true), `"${PAYMENT_TXID}:none"`)
       assert.equal(txEtag(PAYMENT_TXID, 'not-a-record', true), `"${PAYMENT_TXID}:none"`)
+    })
+
+    it('should mark each unknown pin field as none', () => {
+      assert.equal(
+        txEtag(PAYMENT_TXID, {}, true),
+        `"${PAYMENT_TXID}:none:none:none:none"`
+      )
     })
 
     it('should fall back to a quoted empty id for a missing txid', () => {

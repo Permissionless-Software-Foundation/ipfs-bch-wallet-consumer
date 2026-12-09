@@ -145,11 +145,12 @@ describe('#BCH-REST-Controller #getTx', () => {
       await uut.getTx(ctx)
 
       assert.equal(ctx.status, 200)
-      assert.equal(ctx.body.pinLookup, 'not-pin-payment')
+      assert.equal(ctx.body.pinLookup, 'none-indexed')
+      assert.equal(ctx.body.pinIndexScope, 'single-operator')
       assert.isNull(ctx.body.pin)
     })
 
-    it('should answer 200 not-pin-payment when no pin record has the txid', async () => {
+    it('should answer 200 none-indexed when no pin record has the txid', async () => {
       sandbox.stub(uut.adapters.bch, 'getTransaction').resolves(paymentRelay)
       const pinStub = sandbox.stub(uut.useCases.ipfs, 'getPinByPayment')
       pinStub.rejects(statusError(404, `No pin claim found for payment txid ${PAYMENT_TXID}.`))
@@ -159,7 +160,8 @@ describe('#BCH-REST-Controller #getTx', () => {
       await uut.getTx(ctx)
 
       assert.equal(ctx.status, 200)
-      assert.equal(ctx.body.pinLookup, 'not-pin-payment')
+      assert.equal(ctx.body.pinLookup, 'none-indexed')
+      assert.equal(ctx.body.pinIndexScope, 'single-operator')
       assert.isNull(ctx.body.pin)
       // A non-claim tx must not trigger a second pin lookup.
       assert.isTrue(pinStub.calledOnce)
@@ -197,7 +199,7 @@ describe('#BCH-REST-Controller #getTx', () => {
       assert.include(ctx.body.pinError, 'No IPFS File Pin Service provider')
     })
 
-    it('should answer not-pin-payment when the claim payment lookup finds no record', async () => {
+    it('should answer none-indexed when the claim payment lookup finds no record', async () => {
       sandbox.stub(uut.adapters.bch, 'getTransaction').resolves(claimRelay)
       const pinStub = sandbox.stub(uut.useCases.ipfs, 'getPinByPayment')
       pinStub.rejects(statusError(404, 'No pin claim found for this payment txid.'))
@@ -208,7 +210,7 @@ describe('#BCH-REST-Controller #getTx', () => {
 
       assert.equal(ctx.status, 200)
       assert.equal(pinStub.callCount, 2)
-      assert.equal(ctx.body.pinLookup, 'not-pin-payment')
+      assert.equal(ctx.body.pinLookup, 'none-indexed')
       assert.isNull(ctx.body.pin)
     })
 
@@ -255,8 +257,43 @@ describe('#BCH-REST-Controller #getTx', () => {
       assert.equal(ctx.status, 200)
       assert.isFalse(pinStub.called)
       assert.notProperty(ctx.body, 'pinLookup')
+      assert.notProperty(ctx.body, 'pinIndexScope')
       assert.notProperty(ctx.body, 'pin')
       assert.equal(ctx.body.vout.length, 3)
+    })
+
+    it('should be strictly chain-derived: no feeSats and no vin[].valueSats', async () => {
+      sandbox.stub(uut.adapters.bch, 'getTransaction').resolves(paymentRelay)
+
+      const ctx = mockCtx(PAYMENT_TXID, '?pin=0')
+
+      await uut.getTx(ctx)
+
+      assert.equal(ctx.status, 200)
+      // Provider-resolved fields are what made these bytes mutable.
+      assert.notProperty(ctx.body, 'feeSats')
+      assert.isTrue(ctx.body.vin.every(input => !Object.prototype.hasOwnProperty.call(input, 'valueSats')))
+
+      // Chain-derived fields are all still there.
+      assert.equal(ctx.body.txid, PAYMENT_TXID)
+      assert.equal(ctx.body.height, 980165)
+      assert.equal(ctx.body.totalOutSats, 474596)
+      assert.equal(ctx.body.vout[0].valueSats, 546)
+      assert.equal(ctx.body.vin[0].txid, paymentTx.vin[0].txid)
+      assert.equal(ctx.body.vin[0].vout, 0)
+      assert.equal(ctx.body.timestamp, 1796338944)
+    })
+
+    it('should keep vin[].valueSats and feeSats in the default variant', async () => {
+      sandbox.stub(uut.adapters.bch, 'getTransaction').resolves(paymentRelay)
+      sandbox.stub(uut.useCases.ipfs, 'getPinByPayment').resolves(pinRecord)
+
+      const ctx = mockCtx(PAYMENT_TXID)
+
+      await uut.getTx(ctx)
+
+      assert.equal(ctx.body.feeSats, 283)
+      assert.equal(ctx.body.vin[0].valueSats, 474879)
     })
 
     it('should serve the immutable Cache-Control header and a txid-only ETag (A7)', async () => {
@@ -281,7 +318,10 @@ describe('#BCH-REST-Controller #getTx', () => {
       await uut.getTx(ctx)
 
       assert.equal(ctx.response.get('Cache-Control'), 'public, max-age=300, stale-while-revalidate=86400')
-      assert.equal(ctx.response.get('ETag'), `"${PAYMENT_TXID}:${pinRecord.recordTime}"`)
+      assert.equal(
+        ctx.response.get('ETag'),
+        `"${PAYMENT_TXID}:${pinRecord.recordTime}:pinned:true:true"`
+      )
     })
 
     it('should not cache an unconfirmed tx', async () => {
@@ -304,7 +344,7 @@ describe('#BCH-REST-Controller #getTx', () => {
       sandbox.stub(uut.useCases.ipfs, 'getPinByPayment').resolves(pinRecord)
 
       const ctx = mockCtx(PAYMENT_TXID)
-      ctx.request.headers['if-none-match'] = `W/"${PAYMENT_TXID}:${pinRecord.recordTime}"`
+      ctx.request.headers['if-none-match'] = `W/"${PAYMENT_TXID}:${pinRecord.recordTime}:pinned:true:true"`
 
       await uut.getTx(ctx)
 
@@ -340,6 +380,7 @@ describe('#BCH-REST-Controller #getTx', () => {
       assert.deepEqual(ctx.body, {
         success: false,
         status: 422,
+        code: 'TX_MALFORMED',
         message: 'txid must be a 64-character hex transaction ID.'
       })
       assert.isFalse(getTransaction.called)
@@ -373,6 +414,7 @@ describe('#BCH-REST-Controller #getTx', () => {
       assert.deepEqual(ctx.body, {
         success: false,
         status: 404,
+        code: 'TX_NOT_FOUND',
         message: `Transaction ${PAYMENT_TXID} was not found on the BCH mainnet chain or in the mempool.`
       })
       assert.equal(ctx.response.get('Cache-Control'), 'no-store')
@@ -394,6 +436,7 @@ describe('#BCH-REST-Controller #getTx', () => {
       assert.deepEqual(ctx.body, {
         success: false,
         status: 502,
+        code: 'PROVIDER_DID_NOT_ANSWER',
         message: `BCH data provider did not answer for txid ${PAYMENT_TXID}. Try again in a few seconds.`
       })
       assert.notInclude(ctx.body.message, 'Request failed')
@@ -483,6 +526,7 @@ describe('#BCH-REST-Controller #getTx', () => {
       assert.deepEqual(ctx.body, {
         success: false,
         status: 500,
+        code: 'INTERNAL',
         message: 'Internal server error.'
       })
       assert.notInclude(ctx.body.message, 'boom')
