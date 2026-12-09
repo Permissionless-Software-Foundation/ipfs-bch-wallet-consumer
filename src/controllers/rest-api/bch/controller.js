@@ -4,6 +4,23 @@
 
 import wlogger from '../../../adapters/wlogger.js'
 import config from '../../../../config/index.js'
+import { validateTxidParam } from '../middleware/txid-validation.js'
+import { projectTx, txEtag, normalizeTxid } from '../../../use-cases/tx-projection.js'
+
+// Cache-Control for a confirmed tx that carries the (mutable) pin block: the tx
+// half never changes, but pinStatus can move (pending -> pinned).
+const CACHE_CONFIRMED = 'public, max-age=300, stale-while-revalidate=86400'
+// Cache-Control for a confirmed tx read with ?pin=0: those bytes never change.
+const CACHE_IMMUTABLE = 'public, max-age=31536000, immutable'
+// Errors and unconfirmed txs are never cacheable.
+const CACHE_NONE = 'no-store'
+
+const TXID_ERROR_MESSAGE = 'txid must be a 64-character hex transaction ID.'
+
+// The wallet service relay reports "not found" as status 422 inside an HTTP
+// 200 (its /bch/txData contract bug), so the message is what distinguishes a
+// missing tx (404) from a broken relay (502).
+const NOT_FOUND_PATTERN = /no such mempool|not found|must be of length/i
 
 // let _this
 
@@ -750,6 +767,251 @@ class BchRESTControllerLib {
     }
   }
 
+  /**
+   * @api {get} /bch/tx/:txid Transaction JSON
+   * @apiPermission public
+   * @apiName GetTx
+   * @apiGroup REST BCH
+   * @apiDescription Agent-parseable JSON for one BCH mainnet transaction:
+   * decoded `vin[]`/`vout[]` with `script_hex` per output and integer
+   * satoshis, plus - when the txid backs a known pin - a pin-receipt linkage
+   * block. One `curl`, no browser and no SPA needed.
+   *
+   * The same document is served by the promo alias `GET /tx/:txid`.
+   *
+   * Query parameters:
+   * - `pin=0` omits the pin linkage block and makes the response immutable
+   *   (a tx that is confirmed never changes). Default is `pin=1`.
+   *
+   * Response fields (schemaVersion 1, additive changes only): `txid`,
+   * `network`, `height`, `blockhash`, `confirmations`, `timestamp`,
+   * `timestampIso`, `size`, `version`, `locktime`, `totalOutSats`, `feeSats`,
+   * `vin[]` (`txid`, `vout`, `address`, `valueSats`), `vout[]` (`n`,
+   * `valueSats`, `type`, `script_hex`, `address`), `pinLookup`
+   * (`found` | `not-pin-payment` | `unavailable`) and `pin`.
+   *
+   * A pin-lookup failure never fails the request: the tx is a chain fact and
+   * the pin record is a service fact, so the document is still returned, with
+   * `pinLookup: "unavailable"` and a short `pinError`.
+   *
+   * @apiParam {String} txid BCH txid (64 hex characters, case-insensitive).
+   * @apiParam {Number} [pin=1] Set `0` to omit the pin block and cache forever.
+   *
+   * @apiExample Example usage:
+   * curl -s https://free-bch.fullstack.cash/bch/tx/52dd6c80fbdc93c79b2421fe3cb5e610f9ab41da629acc5fdf2943776445f6a9 | jq
+   * curl -s "https://free-bch.fullstack.cash/tx/52dd6c80fbdc93c79b2421fe3cb5e610f9ab41da629acc5fdf2943776445f6a9?pin=0" | jq
+   *
+   * @apiSuccessExample {json} Success-Response:
+   *     HTTP/1.1 200 OK
+   *     {
+   *       "schemaVersion": 1,
+   *       "success": true,
+   *       "network": "mainnet",
+   *       "txid": "52dd6c80fbdc93c79b2421fe3cb5e610f9ab41da629acc5fdf2943776445f6a9",
+   *       "height": 980165,
+   *       "confirmations": 784,
+   *       "totalOutSats": 474596,
+   *       "feeSats": 283,
+   *       "vout": [
+   *         { "n": 0, "valueSats": 546, "type": "pubkeyhash",
+   *           "script_hex": "76a914efb0b43fb6c6afb927cdb90e98409acdec16e12f88ac",
+   *           "address": "bitcoincash:qrhmpdplkmr2lwf8ekusaxzqntx7c9hp9utzcvkjcr" }
+   *       ],
+   *       "pinLookup": "found",
+   *       "pin": { "matchType": "payment", "cid": "bafkrei...", "pinStatus": "pinned" }
+   *     }
+   *
+   * @apiError (422) UnprocessableEntity The txid is not 64 hex characters.
+   * @apiError (404) NotFound The tx is not on the BCH mainnet chain or in the mempool.
+   * @apiError (502) BadGateway The BCH data provider did not answer.
+   * @apiError (429) TooManyRequests Per-IP budget exhausted (30/minute).
+   *
+   * @apiErrorExample {json} Error envelope:
+   *     { "success": false, "status": 404, "message": "Transaction <txid> was not found on the BCH mainnet chain or in the mempool." }
+   */
+  async getTx (ctx) {
+    let txid = ''
+
+    try {
+      // Reuse the shared txid validation the public /ipfs routes use, so the
+      // path parameter is normalized and rejected identically.
+      const rawTxid = ctx && ctx.params ? ctx.params.txid : null
+      validateTxidParam(rawTxid)
+      txid = rawTxid.trim().toLowerCase()
+    } catch (err) {
+      this.sendTxError(ctx, 422, TXID_ERROR_MESSAGE)
+      return
+    }
+
+    const includePin = this.pinParam(ctx) !== '0'
+
+    try {
+      const rawTx = await this.fetchTxDocument(txid)
+
+      const pinResult = includePin
+        ? await this.lookupPin(txid, rawTx)
+        : { pin: null, pinLookup: 'not-pin-payment' }
+
+      const doc = projectTx(rawTx, {
+        txid,
+        pin: pinResult.pin,
+        pinLookup: pinResult.pinLookup,
+        pinError: pinResult.pinError,
+        includePin
+      })
+
+      // A confirmed tx is immutable; an unconfirmed one is not cacheable.
+      const confirmed = typeof doc.height === 'number'
+      const etag = txEtag(doc.txid, pinResult.pin, includePin)
+
+      ctx.set('ETag', etag)
+      ctx.set('Cache-Control', this.cacheControlFor(confirmed, includePin))
+
+      // Answer conditional requests. With ?pin=0 the ETag keys on the txid
+      // alone, so an edge can dedupe the immutable variant forever.
+      const ifNoneMatch = ctx.request && ctx.request.headers
+        ? ctx.request.headers['if-none-match']
+        : null
+      if (this.etagMatches(ifNoneMatch, etag)) {
+        ctx.status = 304
+        ctx.body = null
+        return
+      }
+
+      // Set the status before the body so Koa cannot answer 200 for an error
+      // and the two can never disagree.
+      ctx.status = 200
+      ctx.body = doc
+    } catch (err) {
+      wlogger.error(`Error in bch/controller.js/getTx(): ${err.message}`)
+
+      if (err.status === 404) {
+        this.sendTxError(ctx, 404, `Transaction ${txid} was not found on the BCH mainnet chain or in the mempool.`)
+      } else if (err.status === 502) {
+        this.sendTxError(ctx, 502, `BCH data provider did not answer for txid ${txid}. Try again in a few seconds.`)
+      } else {
+        this.sendTxError(ctx, 500, 'Internal server error.')
+      }
+    }
+  }
+
+  // Fetch the decoded tx document from the wallet service relay
+  // (adapters.bch.getTransaction -> the provider's /bch/txData). Returns the raw
+  // document or throws an Error carrying the HTTP status this route answers
+  // with: 404 when the chain has no such tx, 502 for any relay/provider
+  // failure. Upstream messages are never passed through to the client.
+  async fetchTxDocument (txid) {
+    let relay
+
+    try {
+      relay = await this.adapters.bch.getTransaction([txid])
+    } catch (err) {
+      const message = err && err.message ? err.message : ''
+      throw txError(NOT_FOUND_PATTERN.test(message) ? 404 : 502, message)
+    }
+
+    // A relay timeout yields a document-less value.
+    if (!relay || typeof relay !== 'object') {
+      throw txError(502, 'empty relay response')
+    }
+
+    // The relay reports its own errors inside an HTTP 200 as
+    // { success: false, status, message }, including "no such mempool or
+    // blockchain transaction" as a 422.
+    const relayFailed = relay.success === false ||
+      (typeof relay.status === 'number' && relay.status !== 200)
+    if (relayFailed) {
+      const message = relay.message || ''
+      throw txError(NOT_FOUND_PATTERN.test(message) ? 404 : 502, message)
+    }
+
+    if (!Array.isArray(relay.txData) || !relay.txData.length ||
+      !relay.txData[0] || typeof relay.txData[0] !== 'object') {
+      throw txError(502, 'relay returned no tx data')
+    }
+
+    return relay.txData[0]
+  }
+
+  // Look up the pin receipt this txid backs, degrading instead of failing: the
+  // tx is a chain fact and the pin record is a service fact, so a pin-service
+  // outage must still answer 200 with the full tx document.
+  //
+  // PS010 pins are keyed on the payment txid, so a claim txid is resolved
+  // through the claim's first input (vin[0].txid): the claim spends the
+  // payment. The record is accepted as a claim match only when its claimTxid
+  // is the txid that was asked for, so merely spending a payment tx cannot
+  // attach an unrelated receipt.
+  async lookupPin (txid, rawTx) {
+    try {
+      const pin = await this.useCases.ipfs.getPinByPayment({ txid })
+      return { pin, pinLookup: 'found' }
+    } catch (err) {
+      // 404: no pin record has this payment txid, so try the claim path below.
+      // Anything else (502 timeout, 503 no provider) is a service outage.
+      if (err.status !== 404) {
+        return { pin: null, pinLookup: 'unavailable', pinError: err.message }
+      }
+    }
+
+    const paymentTxid = claimPaymentTxid(rawTx)
+    if (!paymentTxid || paymentTxid === txid) {
+      return { pin: null, pinLookup: 'not-pin-payment' }
+    }
+
+    try {
+      const pin = await this.useCases.ipfs.getPinByPayment({ txid: paymentTxid })
+      if (!pin || normalizeTxid(pin.claimTxid) !== txid) {
+        return { pin: null, pinLookup: 'not-pin-payment' }
+      }
+
+      return { pin, pinLookup: 'found' }
+    } catch (err) {
+      if (err.status === 404) {
+        return { pin: null, pinLookup: 'not-pin-payment' }
+      }
+
+      return { pin: null, pinLookup: 'unavailable', pinError: err.message }
+    }
+  }
+
+  // Read the ?pin query parameter. Defensive because a Koa context without a
+  // request URL (as in some test doubles) cannot answer a query string, and
+  // the default must still be pin=1.
+  pinParam (ctx) {
+    try {
+      return ctx && ctx.query ? ctx.query.pin : undefined
+    } catch (err) {
+      return undefined
+    }
+  }
+
+  cacheControlFor (confirmed, includePin) {
+    if (!confirmed) return CACHE_NONE
+    return includePin ? CACHE_CONFIRMED : CACHE_IMMUTABLE
+  }
+
+  // If-None-Match may be a list, and may be weak.
+  etagMatches (header, etag) {
+    if (typeof header !== 'string' || !header) return false
+
+    return header
+      .split(',')
+      .map(value => value.trim())
+      .some(value => value === etag || value === `W/${etag}`)
+  }
+
+  // Write the campaign error envelope: HTTP status == body.status, JSON only,
+  // never cacheable. The envelope is written directly instead of via
+  // ctx.throw()/handleError(), which makes Koa render a plain-text body that
+  // HTTP clients cannot parse as JSON.
+  sendTxError (ctx, status, message) {
+    if (ctx.set) ctx.set('Cache-Control', CACHE_NONE)
+
+    ctx.status = status
+    ctx.body = { success: false, status, message }
+  }
+
   // DRY error handler
   handleError (ctx, err) {
     // If an HTTP status is specified by the buisiness logic, use that.
@@ -764,6 +1026,28 @@ class BchRESTControllerLib {
       ctx.throw(422, err.message)
     }
   }
+}
+
+// The payment a claim tx spends as its first input. PS010 v2: the claim's
+// OP_RETURN names the payment txid, and it is also the claim's vin[0].txid, so
+// no new pin-service index is needed. The nulldata-on-vout-0 guard keeps every
+// ordinary tx (and every non-pin payment) to a single pin lookup.
+function claimPaymentTxid (rawTx) {
+  if (!rawTx || !Array.isArray(rawTx.vin) || !rawTx.vin.length) return null
+  if (!Array.isArray(rawTx.vout) || !rawTx.vout.length) return null
+
+  const firstOut = rawTx.vout.find(out => out && out.n === 0) || rawTx.vout[0]
+  const spk = firstOut && firstOut.scriptPubKey
+  if (!spk || spk.type !== 'nulldata') return null
+
+  return normalizeTxid(rawTx.vin[0].txid)
+}
+
+// An Error carrying the HTTP status this route must answer with.
+function txError (status, message) {
+  const err = new Error(message)
+  err.status = status
+  return err
 }
 
 // module.exports = BchRESTControllerLib
