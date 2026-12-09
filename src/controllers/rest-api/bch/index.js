@@ -104,6 +104,7 @@ class BchRouter {
       ctx.body = {
         success: false,
         status: 429,
+        code: 'RATE_LIMITED',
         message: 'Too many requests, please try again later.'
       }
       return false
@@ -127,6 +128,7 @@ class BchRouter {
       ctx.body = {
         success: false,
         status: 422,
+        code: 'TX_MALFORMED',
         message: 'txid must be a 64-character hex transaction ID.'
       }
       return false
