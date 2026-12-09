@@ -244,6 +244,17 @@ const ipfsFiles = {
       pinned: true
     }
   },
+  getPinByClaim: () => {
+    return {
+      schemaVersion: 1,
+      paymentTxid: '52dd6c80fbdc93c79b2421fe3cb5e610f9ab41da629acc5fdf2943776445f6a9',
+      proofOfBurnTxid: '52dd6c80fbdc93c79b2421fe3cb5e610f9ab41da629acc5fdf2943776445f6a9',
+      cid: 'bafkreigdjrcalphehng2fu7wa3ko3z6hzxn3guij3pficgwjjmi74sci44',
+      claimTxid: 'f7883287aac6eb6e4158b5ccd5032b1c3a94eff2a877d4a7ba1429f595f94bad',
+      pinStatus: 'pinned',
+      pinned: true
+    }
+  },
   rpcHandler: () => {
     return {
       success: true,

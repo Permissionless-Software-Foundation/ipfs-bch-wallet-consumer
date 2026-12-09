@@ -39,6 +39,7 @@ class IpfsUseCases {
     this.pinClaim = this.pinClaim.bind(this)
     this.getPaymentAddress = this.getPaymentAddress.bind(this)
     this.getPinStatus = this.getPinStatus.bind(this)
+    this.getPinByClaim = this.getPinByClaim.bind(this)
     this.relayError = this.relayError.bind(this)
 
     // State
@@ -464,6 +465,64 @@ class IpfsUseCases {
       return pin
     } catch (err) {
       console.error('Error in ipfs-use-cases.js/getPinByPayment(): ', err.message)
+      throw err
+    }
+  }
+
+  // Given a PS010 claim txid, return the pin claim whose claimTxid matches, as
+  // held by the selected ipfs-file-pin-service. The document is the same one
+  // the provider serves from its own GET /ipfs/pin-by-payment/:txid (the
+  // payment-keyed route and the claim-keyed RPC return the same projection).
+  //
+  // A claim names its payment in an OP_RETURN; it does not spend it, so this
+  // exact-match lookup is the authoritative claim→receipt path.
+  async getPinByClaim (inObj = {}) {
+    try {
+      const { txid } = inObj
+
+      if (!txid) {
+        const err = new Error('txid is undefined')
+        err.status = 422
+        throw err
+      }
+
+      // Fail fast, with a server-side status, if this node has not yet
+      // selected a provider.
+      const selectedProvider = this.adapters.ipfs.ipfsCoordAdapter.state.selectedIpfsFileProvider
+      if (!selectedProvider) {
+        const err = new Error('No IPFS File Pin Service provider available yet. Try again in a few seconds.')
+        err.status = 503
+        throw err
+      }
+
+      const pin = await this.adapters.ipfsFiles.getPinByClaim({ txid })
+
+      // No document at all: the RPC timed out, or the provider does not answer
+      // this endpoint yet (it may predate the route). Either way it is a
+      // gateway-side failure, so do not claim the claim txid is unknown.
+      if (!pin || typeof pin !== 'object') {
+        const err = new Error(`ipfs-file-pin-service instance ${selectedProvider} did not return a pin-by-claim document for txid ${txid}. Try again in a few seconds.`)
+        err.status = 502
+        throw err
+      }
+
+      // Pass a provider rejection through instead of masking it as a record.
+      if (pin.success === false) {
+        throw this.relayError(pin, 502)
+      }
+
+      // A document without a claim txid is not a pin-by-claim record. The
+      // provider's own route answers "not found" for an unknown claim txid, so
+      // 404 as well.
+      if (typeof pin.claimTxid !== 'string' || !pin.claimTxid) {
+        const err = new Error(`No pin claim found for claim txid ${txid}.`)
+        err.status = 404
+        throw err
+      }
+
+      return pin
+    } catch (err) {
+      console.error('Error in ipfs-use-cases.js/getPinByClaim(): ', err.message)
       throw err
     }
   }

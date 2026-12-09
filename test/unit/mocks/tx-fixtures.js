@@ -157,3 +157,71 @@ export const pinRecord = {
   status: 200,
   message: 'pin claim backed by this payment txid'
 }
+
+// The Agent Life day-1 pin pair (2026-10-14). Unlike the block-trial claim
+// above, this claim does NOT spend its payment: the claim names the payment in
+// its OP_RETURN and vin[0] is an unrelated earlier output. This is the normal
+// PS010 shape, and the regression that the claim-keyed lookup must handle.
+export const DAY1_PAYMENT_TXID = 'f6435837a19249ffaeb5ed1328672acfd0ef6bd76d388e6f8619f8fe292852e1'
+export const DAY1_CLAIM_TXID = 'dfc949bb9a9fbd1014ff77103789b44b47b5790b8f214fccf1ae5a37ccf53ebd'
+export const DAY1_CID = 'bafkreigsf4anvgxaqeovp4ne7ddca4arrsewykdftv6jfyewcpdy4ourti'
+export const DAY1_FILENAME = 'day-1-agent-life.txt'
+// 6a04 00510000 | 20 <32-byte payment txid> | 3b <CID ascii> | 14 <filename>
+export const DAY1_CLAIM_SCRIPT = '6a040051000020f6435837a19249ffaeb5ed1328672acfd0ef6bd76d388e6f8619f8fe292852e13b6261666b72656967736634616e7667786171656f7670346e65376464636134617272736577796b64667476366a6679657763706479346f75727469146461792d312d6167656e742d6c6966652e747874'
+
+export const day1ClaimTx = {
+  txid: DAY1_CLAIM_TXID,
+  hash: DAY1_CLAIM_TXID,
+  version: 2,
+  size: 318,
+  locktime: 0,
+  vin: [
+    {
+      // Not the payment: a claim never spends the payment it names.
+      txid: '9c1d40e0b0e6d1b6b4b8f7f0b1d5b7f3b8b6e1a2c3d4e5f60718293a4b5c6d7e',
+      vout: 1,
+      scriptSig: SCRIPT_SIG,
+      sequence: 4294967295,
+      address: CHANGE_ADDRESS,
+      value: 0.0047205
+    }
+  ],
+  vout: [
+    {
+      value: 0,
+      n: 0,
+      scriptPubKey: {
+        asm: 'OP_RETURN 20736 f6435837... 6261666b... 6461792d...',
+        hex: DAY1_CLAIM_SCRIPT,
+        type: 'nulldata'
+      }
+    },
+    {
+      value: 0.0047155,
+      n: 1,
+      scriptPubKey: {
+        asm: 'OP_DUP OP_HASH160 b6a461... OP_EQUALVERIFY OP_CHECKSIG',
+        hex: '76a914b6a4618158867b389de0966c8681542f4003ae1288ac',
+        reqSigs: 1,
+        type: 'pubkeyhash',
+        addresses: [CHANGE_ADDRESS]
+      }
+    }
+  ],
+  hex: '02000000019c1d40e0...',
+  blockhash: BLOCK_HASH,
+  confirmations: 1042,
+  time: 1796338944,
+  blocktime: 1796338944,
+  height: 979800,
+  isValidSlp: false
+}
+
+export const day1PinRecord = {
+  ...pinRecord,
+  paymentTxid: DAY1_PAYMENT_TXID,
+  proofOfBurnTxid: DAY1_PAYMENT_TXID,
+  cid: DAY1_CID,
+  filename: DAY1_FILENAME,
+  claimTxid: DAY1_CLAIM_TXID
+}
