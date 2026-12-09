@@ -485,4 +485,99 @@ describe('#IPFS-Files', () => {
       }
     })
   })
+
+  describe('#getPinByClaim', () => {
+    const txid = 'dfc949bb9a9fbd1014ff77103789b44b47b5790b8f214fccf1ae5a37ccf53ebd'
+
+    it('should request the claim-keyed pin record from the selected provider over IPFS', async () => {
+      uut.ipfs.ipfsCoordAdapter.state.selectedIpfsFileProvider = mockData.peers[0]
+      const sendStub = sandbox
+        .stub(uut.ipfs.ipfsCoordAdapter.ipfsCoord.useCases.peer, 'sendPrivateMessage')
+        .resolves()
+
+      const pin = {
+        schemaVersion: 1,
+        paymentTxid: 'f6435837a19249ffaeb5ed1328672acfd0ef6bd76d388e6f8619f8fe292852e1',
+        claimTxid: txid,
+        cid: 'bafkreigsf4anvgxaqeovp4ne7ddca4arrsewykdftv6jfyewcpdy4ourti',
+        pinStatus: 'pinned',
+        pinned: true
+      }
+      sandbox.stub(uut, 'waitForRPCResponse').resolves(pin)
+
+      const result = await uut.getPinByClaim({ txid })
+
+      // The provider document is returned untouched.
+      assert.deepEqual(result, pin)
+
+      assert.isTrue(sendStub.calledOnce)
+      assert.equal(sendStub.firstCall.args[0], mockData.peers[0])
+
+      const cmd = JSON.parse(sendStub.firstCall.args[1])
+      assert.equal(cmd.method, 'file-pin')
+      assert.equal(cmd.params.endpoint, 'getPinByClaim')
+      assert.equal(cmd.params.txid, txid)
+    })
+
+    it('should build a { endpoint, txid } RPC payload', async () => {
+      uut.ipfs.ipfsCoordAdapter.state.selectedIpfsFileProvider = mockData.peers[0]
+      const sendStub = sandbox
+        .stub(uut.ipfs.ipfsCoordAdapter.ipfsCoord.useCases.peer, 'sendPrivateMessage')
+        .resolves()
+      sandbox.stub(uut, 'waitForRPCResponse').resolves({ success: false, status: 404 })
+
+      await uut.getPinByClaim({ txid })
+
+      const cmd = JSON.parse(sendStub.firstCall.args[1])
+      assert.deepEqual(cmd.params, { endpoint: 'getPinByClaim', txid })
+    })
+
+    it('should return a provider rejection untouched', async () => {
+      uut.ipfs.ipfsCoordAdapter.state.selectedIpfsFileProvider = mockData.peers[0]
+      sandbox
+        .stub(uut.ipfs.ipfsCoordAdapter.ipfsCoord.useCases.peer, 'sendPrivateMessage')
+        .resolves()
+
+      const verdict = {
+        success: false,
+        status: 404,
+        message: `No pin claim has claim txid ${txid}.`,
+        endpoint: 'getPinByClaim'
+      }
+      sandbox.stub(uut, 'waitForRPCResponse').resolves(verdict)
+
+      const result = await uut.getPinByClaim({ txid })
+
+      assert.deepEqual(result, verdict)
+    })
+
+    it('should handle error if no txid is provided', async () => {
+      try {
+        await uut.getPinByClaim()
+        assert.fail('Unexpected code path')
+      } catch (err) {
+        assert.include(err.message, 'getPinByClaim() txid input must be a string.')
+      }
+    })
+
+    it('should handle error if the txid is not a string', async () => {
+      try {
+        await uut.getPinByClaim({ txid: 123 })
+        assert.fail('Unexpected code path')
+      } catch (err) {
+        assert.include(err.message, 'getPinByClaim() txid input must be a string.')
+      }
+    })
+
+    it('should handle error if no provider is selected', async () => {
+      uut.ipfs.ipfsCoordAdapter.state.selectedIpfsFileProvider = null
+
+      try {
+        await uut.getPinByClaim({ txid })
+        assert.fail('Unexpected code path')
+      } catch (err) {
+        assert.include(err.message, 'No IPFS File Pin Service provider available yet.')
+      }
+    })
+  })
 })

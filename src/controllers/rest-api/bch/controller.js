@@ -974,23 +974,47 @@ class BchRESTControllerLib {
   // 'single-operator'), never "this tx is not a pin payment": the receipt index
   // is one operator's view, and an entry that aged out would also miss here.
   //
-  // PS010 pins are keyed on the payment txid, so a claim txid is resolved
-  // through the claim's first input (vin[0].txid): the claim spends the
-  // payment. The record is accepted as a claim match only when its claimTxid
-  // is the txid that was asked for, so merely spending a payment tx cannot
-  // attach an unrelated receipt.
+  // PS010 pins are keyed on the payment txid. A claim txid is resolved by the
+  // pin-service's exact claimTxid lookup (getPinByClaim): a claim names its
+  // payment in its OP_RETURN and does not spend it, so vin[0].txid is not the
+  // payment. Only when that lookup definitely misses (404) do we decode the
+  // claim OP_RETURN and fall back to the payment-keyed lookup.
+  //
+  // `unavailable` is not `miss`: a provider 503/timeout/error must never fall
+  // through to a chain-derived answer. The record is accepted as a claim match
+  // only when its claimTxid is the txid that was asked for.
   async lookupPin (txid, rawTx) {
+    // (a) The txid may itself be the payment txid that keys the pin.
     try {
       const pin = await this.useCases.ipfs.getPinByPayment({ txid })
       return { pin, pinLookup: 'found' }
     } catch (err) {
-      // 404: no pin record has this payment txid, so try the claim path below.
+      // 404: no pin record has this payment txid, so try the claim paths below.
       // Anything else (502 timeout, 503 no provider) is a service outage.
       if (err.status !== 404) {
         return { pin: null, pinLookup: 'unavailable', pinError: err.message }
       }
     }
 
+    // (b) The authoritative claim path: an exact match on the record's
+    // claimTxid. A non-404 here is an outage, NOT a miss, so it must not fall
+    // through to the chain-derived OP_RETURN answer.
+    try {
+      const pin = await this.useCases.ipfs.getPinByClaim({ txid })
+      if (!pin || normalizeTxid(pin.claimTxid) !== normalizeTxid(txid)) {
+        return { pin: null, pinLookup: 'none-indexed' }
+      }
+
+      return { pin, pinLookup: 'found' }
+    } catch (err) {
+      if (err.status !== 404) {
+        return { pin: null, pinLookup: 'unavailable', pinError: err.message }
+      }
+    }
+
+    // (c) Only after a definite claim miss: decode the claim OP_RETURN and ask
+    // for the payment-keyed record. The claimTxid guard keeps an unrelated
+    // payment receipt from attaching to this tx.
     const paymentTxid = claimPaymentTxid(rawTx)
     if (!paymentTxid || paymentTxid === txid) {
       return { pin: null, pinLookup: 'none-indexed' }
@@ -998,7 +1022,7 @@ class BchRESTControllerLib {
 
     try {
       const pin = await this.useCases.ipfs.getPinByPayment({ txid: paymentTxid })
-      if (!pin || normalizeTxid(pin.claimTxid) !== txid) {
+      if (!pin || normalizeTxid(pin.claimTxid) !== normalizeTxid(txid)) {
         return { pin: null, pinLookup: 'none-indexed' }
       }
 
@@ -1065,19 +1089,30 @@ class BchRESTControllerLib {
   }
 }
 
-// The payment a claim tx spends as its first input. PS010 v2: the claim's
-// OP_RETURN names the payment txid, and it is also the claim's vin[0].txid, so
-// no new pin-service index is needed. The nulldata-on-vout-0 guard keeps every
-// ordinary tx (and every non-pin payment) to a single pin lookup.
+// Decode field 2 (the payment txid) from a PS010 §5.1 claim OP_RETURN:
+// script prefix `6a04 00510000`, then a 32-byte push holding the raw payment
+// txid, then the CID and filename pushes. A claim names its payment in this
+// OP_RETURN; it does not spend the payment. The nulldata-on-vout-0 guard keeps
+// every ordinary tx (and every non-pin payment) to a single pin lookup.
+// Returns null when the claim cannot be decoded, never a wrong txid.
 function claimPaymentTxid (rawTx) {
-  if (!rawTx || !Array.isArray(rawTx.vin) || !rawTx.vin.length) return null
-  if (!Array.isArray(rawTx.vout) || !rawTx.vout.length) return null
+  if (!rawTx || !Array.isArray(rawTx.vout) || !rawTx.vout.length) return null
 
   const firstOut = rawTx.vout.find(out => out && out.n === 0) || rawTx.vout[0]
   const spk = firstOut && firstOut.scriptPubKey
   if (!spk || spk.type !== 'nulldata') return null
 
-  return normalizeTxid(rawTx.vin[0].txid)
+  const scriptHex = typeof spk.hex === 'string' ? spk.hex.trim() : ''
+  // 12 hex chars for the prefix, then the field-2 push: 0x20 (32 bytes) and
+  // the 64 hex chars of the payment txid.
+  if (!/^6a0400510000/i.test(scriptHex)) return null
+  if (scriptHex.length < 14 + 64) return null
+  if (scriptHex.slice(12, 14).toLowerCase() !== '20') return null
+
+  const paymentTxid = scriptHex.slice(14, 14 + 64).toLowerCase()
+  if (!/^[0-9a-f]{64}$/.test(paymentTxid)) return null
+
+  return paymentTxid
 }
 
 // An Error carrying the HTTP status this route must answer with.

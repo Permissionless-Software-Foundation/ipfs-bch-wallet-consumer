@@ -650,4 +650,131 @@ describe('#ipfs-use-cases', () => {
       }
     })
   })
+
+  describe('#getPinByClaim', () => {
+    const claimTxid = 'dfc949bb9a9fbd1014ff77103789b44b47b5790b8f214fccf1ae5a37ccf53ebd'
+    const paymentTxid = 'f6435837a19249ffaeb5ed1328672acfd0ef6bd76d388e6f8619f8fe292852e1'
+    const claimRecord = {
+      schemaVersion: 1,
+      success: true,
+      paymentTxid,
+      proofOfBurnTxid: paymentTxid,
+      claimTxid,
+      cid: 'bafkreigsf4anvgxaqeovp4ne7ddca4arrsewykdftv6jfyewcpdy4ourti',
+      pinStatus: 'pinned',
+      pinned: true,
+      dataPinned: true,
+      paid: 546,
+      satsPaid: 546,
+      endpoint: 'getPinByClaim',
+      status: 200,
+      message: 'pin claim with this claim txid'
+    }
+
+    it('should relay the provider document untouched', async () => {
+      const stub = sandbox.stub(uut.adapters.ipfsFiles, 'getPinByClaim').resolves(claimRecord)
+
+      const result = await uut.getPinByClaim({ txid: claimTxid })
+
+      assert.deepEqual(result, claimRecord)
+      assert.strictEqual(result, claimRecord)
+      assert.isTrue(stub.calledOnceWith({ txid: claimTxid }))
+    })
+
+    it('should throw a 422 when the txid is missing', async () => {
+      try {
+        await uut.getPinByClaim({})
+        assert.fail('Unexpected result')
+      } catch (err) {
+        assert.equal(err.status, 422)
+        assert.include(err.message, 'txid is undefined')
+      }
+    })
+
+    it('should throw a 503 when no provider has been selected yet', async () => {
+      uut.adapters.ipfs.ipfsCoordAdapter.state.selectedIpfsFileProvider = null
+
+      try {
+        await uut.getPinByClaim({ txid: claimTxid })
+        assert.fail('Unexpected result')
+      } catch (err) {
+        assert.equal(err.status, 503)
+        assert.include(err.message, 'No IPFS File Pin Service provider available yet.')
+      }
+    })
+
+    it('should throw a 502 when the provider returns nothing', async () => {
+      sandbox.stub(uut.adapters.ipfsFiles, 'getPinByClaim').resolves(undefined)
+
+      try {
+        await uut.getPinByClaim({ txid: claimTxid })
+        assert.fail('Unexpected result')
+      } catch (err) {
+        assert.equal(err.status, 502)
+        assert.include(err.message, 'did not return a pin-by-claim document')
+      }
+    })
+
+    it('should relay a provider rejection with its status', async () => {
+      sandbox.stub(uut.adapters.ipfsFiles, 'getPinByClaim').resolves({
+        success: false,
+        status: 503,
+        message: 'Internal pin-service error',
+        endpoint: 'getPinByClaim'
+      })
+
+      try {
+        await uut.getPinByClaim({ txid: claimTxid })
+        assert.fail('Unexpected result')
+      } catch (err) {
+        assert.equal(err.status, 503)
+        assert.include(err.message, 'Internal pin-service error')
+      }
+    })
+
+    it('should pass a {success:false,status:404} provider rejection straight through', async () => {
+      sandbox.stub(uut.adapters.ipfsFiles, 'getPinByClaim').resolves({
+        success: false,
+        status: 404,
+        message: `No pin claim has claim txid ${claimTxid}.`,
+        endpoint: 'getPinByClaim'
+      })
+
+      try {
+        await uut.getPinByClaim({ txid: claimTxid })
+        assert.fail('Unexpected result')
+      } catch (err) {
+        assert.equal(err.status, 404)
+        assert.include(err.message, 'No pin claim has claim txid')
+      }
+    })
+
+    it('should answer 404 for a document without a claim key', async () => {
+      // A payment-keyed document (or an empty RPC envelope) is not a
+      // pin-by-claim record.
+      sandbox.stub(uut.adapters.ipfsFiles, 'getPinByClaim').resolves({
+        paymentTxid,
+        proofOfBurnTxid: paymentTxid
+      })
+
+      try {
+        await uut.getPinByClaim({ txid: claimTxid })
+        assert.fail('Unexpected result')
+      } catch (err) {
+        assert.equal(err.status, 404)
+        assert.include(err.message, `No pin claim found for claim txid ${claimTxid}.`)
+      }
+    })
+
+    it('should handle adapter errors', async () => {
+      sandbox.stub(uut.adapters.ipfsFiles, 'getPinByClaim').rejects(new Error('test error'))
+
+      try {
+        await uut.getPinByClaim({ txid: claimTxid })
+        assert.fail('Unexpected result')
+      } catch (err) {
+        assert.include(err.message, 'test error')
+      }
+    })
+  })
 })

@@ -49,6 +49,7 @@ class IpfsFilesAdapter {
     this.getPins = this.getPins.bind(this)
     this.getPaymentAddress = this.getPaymentAddress.bind(this)
     this.getPinStatus = this.getPinStatus.bind(this)
+    this.getPinByClaim = this.getPinByClaim.bind(this)
     this.waitForRPCResponse = this.waitForRPCResponse.bind(this)
     this.pinClaim = this.pinClaim.bind(this)
   }
@@ -376,6 +377,57 @@ class IpfsFilesAdapter {
       return data
     } catch (err) {
       wlogger.error('Error in adapters/files/getPinByPayment()')
+      throw err
+    }
+  }
+
+  // Given a PS010 claim txid, ask the selected ipfs-file-pin-service for the
+  // pin record that carries that claim txid. A claim names its payment in an
+  // OP_RETURN and does not spend it, so this exact-match lookup is the
+  // authoritative claim→receipt path (vin[0].txid is not the payment).
+  async getPinByClaim (inObj = {}) {
+    try {
+      const { txid } = inObj
+
+      // Input validation.
+      if (!txid || typeof txid !== 'string') {
+        throw new Error('getPinByClaim() txid input must be a string.')
+      }
+
+      // Throw an error if this IPFS node has not yet made a connection to a
+      // wallet service provider.
+      const selectedProvider =
+        this.ipfs.ipfsCoordAdapter.state.selectedIpfsFileProvider
+      if (!selectedProvider) {
+        throw new Error('No IPFS File Pin Service provider available yet.')
+      }
+
+      const rpcData = {
+        endpoint: 'getPinByClaim',
+        txid
+      }
+
+      // Generate a UUID for the call.
+      const rpcId = this.uid()
+
+      // Generate a JSON RPC command.
+      const cmd = this.jsonrpc.request(rpcId, 'file-pin', rpcData)
+      const cmdStr = JSON.stringify(cmd)
+
+      // Send the RPC command to selected wallet service.
+      const thisNode = this.ipfs.ipfsCoordAdapter.ipfsCoord.thisNode
+      await this.ipfs.ipfsCoordAdapter.ipfsCoord.useCases.peer.sendPrivateMessage(
+        selectedProvider,
+        cmdStr,
+        thisNode
+      )
+
+      // Wait for data to come back from the wallet service.
+      const data = await this.waitForRPCResponse(rpcId)
+
+      return data
+    } catch (err) {
+      wlogger.error('Error in adapters/files/getPinByClaim()')
       throw err
     }
   }

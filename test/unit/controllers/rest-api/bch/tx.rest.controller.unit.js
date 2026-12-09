@@ -19,8 +19,12 @@ import {
   paymentTx,
   claimTx,
   pinRecord,
+  day1ClaimTx,
+  day1PinRecord,
   PAYMENT_TXID,
-  CLAIM_TXID
+  CLAIM_TXID,
+  DAY1_PAYMENT_TXID,
+  DAY1_CLAIM_TXID
 } from '../../../mocks/tx-fixtures.js'
 
 let uut
@@ -28,6 +32,7 @@ let sandbox
 
 const paymentRelay = { status: 200, txData: [paymentTx] }
 const claimRelay = { status: 200, txData: [claimTx] }
+const day1ClaimRelay = { status: 200, txData: [day1ClaimTx] }
 
 // Build a Koa context with a real request URL, so ctx.query works like it does
 // in the server (the ctx-mock cannot answer a query string without one).
@@ -117,28 +122,31 @@ describe('#BCH-REST-Controller #getTx', () => {
       assert.equal(ctx.body.pin.satsPaid, 546)
     })
 
-    it('should resolve a claim txid through the claim first input (vin[0].txid)', async () => {
-      sandbox.stub(uut.adapters.bch, 'getTransaction').resolves(claimRelay)
-      const pinStub = sandbox.stub(uut.useCases.ipfs, 'getPinByPayment')
-      pinStub.onFirstCall().rejects(statusError(404, `No pin claim found for payment txid ${CLAIM_TXID}.`))
-      pinStub.onSecondCall().resolves(pinRecord)
+    it('should resolve a claim txid through the exact claimTxid lookup', async () => {
+      sandbox.stub(uut.adapters.bch, 'getTransaction').resolves(day1ClaimRelay)
+      const paymentStub = sandbox.stub(uut.useCases.ipfs, 'getPinByPayment')
+      paymentStub.rejects(statusError(404, `No pin claim found for payment txid ${DAY1_CLAIM_TXID}.`))
+      const claimStub = sandbox.stub(uut.useCases.ipfs, 'getPinByClaim').resolves(day1PinRecord)
 
-      const ctx = mockCtx(CLAIM_TXID)
+      const ctx = mockCtx(DAY1_CLAIM_TXID)
 
       await uut.getTx(ctx)
 
       assert.equal(ctx.status, 200)
-      assert.equal(pinStub.callCount, 2)
-      assert.deepEqual(pinStub.secondCall.args[0], { txid: PAYMENT_TXID })
+      assert.equal(paymentStub.callCount, 1)
+      assert.isTrue(claimStub.calledOnceWith({ txid: DAY1_CLAIM_TXID }))
       assert.equal(ctx.body.pinLookup, 'found')
       assert.equal(ctx.body.pin.matchType, 'claim')
+      assert.equal(ctx.body.pin.claimTxid, DAY1_CLAIM_TXID)
+      assert.equal(ctx.body.pin.paymentTxid, DAY1_PAYMENT_TXID)
     })
 
-    it('should not attach a receipt when the claim txid does not match the record', async () => {
+    it('should not attach a receipt when the record claimTxid does not match the queried txid', async () => {
       sandbox.stub(uut.adapters.bch, 'getTransaction').resolves(claimRelay)
-      const pinStub = sandbox.stub(uut.useCases.ipfs, 'getPinByPayment')
-      pinStub.onFirstCall().rejects(statusError(404, 'not found'))
-      pinStub.onSecondCall().resolves(Object.assign({}, pinRecord, { claimTxid: 'a'.repeat(64) }))
+      sandbox.stub(uut.useCases.ipfs, 'getPinByPayment')
+        .rejects(statusError(404, 'not found'))
+      sandbox.stub(uut.useCases.ipfs, 'getPinByClaim')
+        .resolves(Object.assign({}, pinRecord, { claimTxid: 'a'.repeat(64) }))
 
       const ctx = mockCtx(CLAIM_TXID)
 
@@ -148,6 +156,25 @@ describe('#BCH-REST-Controller #getTx', () => {
       assert.equal(ctx.body.pinLookup, 'none-indexed')
       assert.equal(ctx.body.pinIndexScope, 'single-operator')
       assert.isNull(ctx.body.pin)
+    })
+
+    it('should degrade to unavailable when the claim lookup returns 503, never fall through to OP_RETURN', async () => {
+      sandbox.stub(uut.adapters.bch, 'getTransaction').resolves(day1ClaimRelay)
+      const paymentStub = sandbox.stub(uut.useCases.ipfs, 'getPinByPayment')
+      paymentStub.rejects(statusError(404, 'not found'))
+      sandbox.stub(uut.useCases.ipfs, 'getPinByClaim')
+        .rejects(statusError(503, 'No IPFS File Pin Service provider available yet. Try again in a few seconds.'))
+
+      const ctx = mockCtx(DAY1_CLAIM_TXID)
+
+      await uut.getTx(ctx)
+
+      assert.equal(ctx.status, 200)
+      assert.equal(ctx.body.pinLookup, 'unavailable')
+      assert.include(ctx.body.pinError, 'No IPFS File Pin Service provider')
+      assert.isNull(ctx.body.pin)
+      // The chain-derived OP_RETURN fallback must not run on an outage.
+      assert.equal(paymentStub.callCount, 1)
     })
 
     it('should answer 200 none-indexed when no pin record has the txid', async () => {
@@ -199,10 +226,63 @@ describe('#BCH-REST-Controller #getTx', () => {
       assert.include(ctx.body.pinError, 'No IPFS File Pin Service provider')
     })
 
+    it('should fall back to the OP_RETURN payment lookup only after a definite claim miss', async () => {
+      sandbox.stub(uut.adapters.bch, 'getTransaction').resolves(day1ClaimRelay)
+      const pinStub = sandbox.stub(uut.useCases.ipfs, 'getPinByPayment')
+      pinStub.onFirstCall().rejects(statusError(404, 'not found'))
+      pinStub.onSecondCall().resolves(day1PinRecord)
+      const claimStub = sandbox.stub(uut.useCases.ipfs, 'getPinByClaim')
+        .rejects(statusError(404, `No pin claim has claim txid ${DAY1_CLAIM_TXID}.`))
+
+      const ctx = mockCtx(DAY1_CLAIM_TXID)
+
+      await uut.getTx(ctx)
+
+      assert.equal(ctx.status, 200)
+      assert.isTrue(claimStub.calledOnceWith({ txid: DAY1_CLAIM_TXID }))
+      assert.equal(pinStub.callCount, 2)
+      assert.deepEqual(pinStub.secondCall.args[0], { txid: DAY1_PAYMENT_TXID })
+      assert.equal(ctx.body.pinLookup, 'found')
+      assert.equal(ctx.body.pin.matchType, 'claim')
+      assert.equal(ctx.body.pin.claimTxid, DAY1_CLAIM_TXID)
+    })
+
+    it('should not fall back to vin[0].txid when the claim OP_RETURN cannot be decoded', async () => {
+      // A claim-shaped tx with a broken Lokad prefix. The old decoder returned
+      // vin[0].txid here, which is not the payment; the new decoder returns
+      // null and the route answers none-indexed without a second lookup.
+      const brokenClaim = Object.assign({}, day1ClaimTx, {
+        vout: [
+          Object.assign({}, day1ClaimTx.vout[0], {
+            scriptPubKey: Object.assign({}, day1ClaimTx.vout[0].scriptPubKey, {
+              hex: day1ClaimTx.vout[0].scriptPubKey.hex.replace('6a0400510000', '6a0400510001')
+            })
+          }),
+          day1ClaimTx.vout[1]
+        ]
+      })
+      sandbox.stub(uut.adapters.bch, 'getTransaction').resolves({ status: 200, txData: [brokenClaim] })
+      const pinStub = sandbox.stub(uut.useCases.ipfs, 'getPinByPayment')
+      pinStub.rejects(statusError(404, 'not found'))
+      sandbox.stub(uut.useCases.ipfs, 'getPinByClaim')
+        .rejects(statusError(404, 'No pin claim has this claim txid.'))
+
+      const ctx = mockCtx(DAY1_CLAIM_TXID)
+
+      await uut.getTx(ctx)
+
+      assert.equal(ctx.status, 200)
+      assert.equal(pinStub.callCount, 1)
+      assert.equal(ctx.body.pinLookup, 'none-indexed')
+      assert.isNull(ctx.body.pin)
+    })
+
     it('should answer none-indexed when the claim payment lookup finds no record', async () => {
       sandbox.stub(uut.adapters.bch, 'getTransaction').resolves(claimRelay)
       const pinStub = sandbox.stub(uut.useCases.ipfs, 'getPinByPayment')
       pinStub.rejects(statusError(404, 'No pin claim found for this payment txid.'))
+      sandbox.stub(uut.useCases.ipfs, 'getPinByClaim')
+        .rejects(statusError(404, 'No pin claim has this claim txid.'))
 
       const ctx = mockCtx(CLAIM_TXID)
 
@@ -219,6 +299,8 @@ describe('#BCH-REST-Controller #getTx', () => {
       const pinStub = sandbox.stub(uut.useCases.ipfs, 'getPinByPayment')
       pinStub.onFirstCall().rejects(statusError(404, 'not found'))
       pinStub.onSecondCall().rejects(statusError(502, 'request timed out'))
+      sandbox.stub(uut.useCases.ipfs, 'getPinByClaim')
+        .rejects(statusError(404, 'No pin claim has this claim txid.'))
 
       const ctx = mockCtx(CLAIM_TXID)
 

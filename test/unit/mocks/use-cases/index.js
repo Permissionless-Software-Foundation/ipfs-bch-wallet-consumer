@@ -121,6 +121,17 @@ class IpfsUseCaseMock {
     }
   }
 
+  async getPinByClaim() {
+    return {
+      schemaVersion: 1,
+      paymentTxid: '52dd6c80fbdc93c79b2421fe3cb5e610f9ab41da629acc5fdf2943776445f6a9',
+      proofOfBurnTxid: '52dd6c80fbdc93c79b2421fe3cb5e610f9ab41da629acc5fdf2943776445f6a9',
+      cid: 'bafkreigdjrcalphehng2fu7wa3ko3z6hzxn3guij3pficgwjjmi74sci44',
+      pinStatus: 'pinned',
+      pinned: true
+    }
+  }
+
   async getPsffppSatsPerMb() {
     return 5084
   }
