@@ -133,23 +133,43 @@ curl -s https://free-bch.fullstack.cash/bch/tx/52dd6c80fbdc93c79b2421fe3cb5e610f
 - Outputs carry `script_hex` (not `asm`) and integer satoshis (`valueSats`), and
   `vout[]` is sorted by `n`. Bytes that make a decoded tx expensive to parse -
   `asm`, `vin[].scriptSig`, the whole-tx `hex` - are deliberately dropped.
+- An unknown amount is `null`, never `0`. If any output value is unknown,
+  `totalOutSats` is `null` (a partial sum would understate it) and so is
+  `feeSats`; if any resolved input value is unknown, `feeSats` is `null`. Unknown
+  `confirmations` are `null` too - a null confirmation is *not* a claim that the
+  tx is in the mempool. `timestamp`/`timestampIso` are canonical, and the raw
+  chain values are also exposed as `time` and `blocktime`.
 - When the txid backs a known pin, `pinLookup` is `found` and `pin` describes the
   receipt (`matchType`, `cid`, `pinStatus`, `satsPaid`, `claimTxid`, ...).
   `matchType` is `payment` for the payment txid and `claim` for the claim txid,
   which is resolved through the claim's first input (`vin[0].txid` is the
   payment it spends).
+- `pinLookup: "none-indexed"` is a **scoped negative**: the receipt index
+  searched was one operator's (`pinIndexScope: "single-operator"`), so it means
+  "no receipt in this index", not "this tx is not a pin payment" - an entry that
+  aged out would look the same. `pinLookup: "unavailable"` means the index could
+  not be reached.
 - A pin-service outage never fails the request: the tx is a chain fact, so the
   document is still served with `pinLookup: "unavailable"` and a short
   `pinError`, and `pin: null`.
-- `?pin=0` omits the pin block entirely and marks the response immutable for a
-  year: a confirmed tx never changes, so that form is the one to cache or cite.
-  The default variant (`pin=1`) is cacheable for five minutes because
-  `pinStatus` can move. Unconfirmed txs and errors are `no-store`. Every success
-  carries an `ETag` and answers `If-None-Match` with `304`.
+- `?pin=0` is the **chain-derived** variant: it omits the pin block, the
+  provider-resolved input values (`vin[].valueSats`) and the derived `feeSats`,
+  and it is marked immutable for a year. Dropping the provider facts is what
+  makes "these bytes never change" true by construction, so this is the form to
+  cache or cite. The default variant (`pin=1`) includes resolved inputs, the fee
+  and the pin block, and is cacheable for five minutes because `pinStatus` can
+  move. Unconfirmed txs and errors are `no-store`. Every success carries an
+  `ETag` and answers `If-None-Match` with `304`; the default variant's ETag keys
+  on the pin fields a client branches on (`recordTime`, `pinStatus`,
+  `dataPinned`, `validClaim`), the `?pin=0` ETag on the txid alone.
 - Errors use the same JSON envelope as the rest of the API, with HTTP status ==
-  `body.status`: `422` malformed txid, `404` no such tx on the chain or in the
-  mempool, `502` the BCH data provider did not answer, `429` the per-IP budget
-  (30 requests/minute, a separate bucket from `pin-read`) is exhausted.
+  `body.status` and a stable machine-readable `code`, so a client can branch on
+  the code instead of the prose: `422` malformed txid (`TX_MALFORMED`), `404` no
+  such tx on the chain or in the mempool (`TX_NOT_FOUND`), `502` the BCH data
+  provider did not answer (`PROVIDER_DID_NOT_ANSWER`), `429` the per-IP budget
+  (30 requests/minute, a separate bucket from `pin-read`) is exhausted
+  (`RATE_LIMITED`, with `Retry-After: 60`), `500` unexpected failure
+  (`INTERNAL`).
 - Like the pin routes, this is an **operator attestation**, not a proof: the tx
   can be checked independently on any block explorer.
 
