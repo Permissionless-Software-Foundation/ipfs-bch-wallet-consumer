@@ -512,11 +512,126 @@ describe('#BCH-REST-Controller', () => {
   })
 
   describe('#postProvider', () => {
+    const ADMIN_TOKEN = 'test-provider-admin-token'
+
+    // The runtime switch is latched shut unless a token is configured. Enable
+    // it with a known token for the 'unlocked' tests below.
+    beforeEach(() => {
+      uut.config = { ...uut.config, ipfsProviderAdminToken: ADMIN_TOKEN }
+      ctx.request.header['x-provider-admin-token'] = ADMIN_TOKEN
+    })
+
+    it('should be disabled by default when IPFS_PROVIDER_ADMIN_TOKEN is unset (403)', async () => {
+      // Simulate a public/shared consumer with no admin token configured.
+      uut.config = { ...uut.config, ipfsProviderAdminToken: '', freezeProvider: false }
+
+      const selectStub = sandbox.stub(uut.adapters.bch, 'selectProvider').resolves(true)
+      ctx.request.body = { provider: 'selected provider id' }
+
+      try {
+        await uut.postProvider(ctx)
+
+        assert.fail('Unexpected result')
+      } catch (err) {
+        assert.equal(err.status, 403)
+        assert.include(err.message, 'provider switching disabled')
+        assert.include(err.message, 'IPFS_PROVIDER_ADMIN_TOKEN')
+
+        // No state change on failure.
+        assert.isFalse(selectStub.called)
+      }
+    })
+
+    it('should stay disabled when the token is only whitespace (403)', async () => {
+      uut.config = { ...uut.config, ipfsProviderAdminToken: '   ', freezeProvider: false }
+
+      const selectStub = sandbox.stub(uut.adapters.bch, 'selectProvider').resolves(true)
+      ctx.request.body = { provider: 'selected provider id' }
+
+      try {
+        await uut.postProvider(ctx)
+
+        assert.fail('Unexpected result')
+      } catch (err) {
+        assert.equal(err.status, 403)
+        assert.include(err.message, 'provider switching disabled')
+        assert.isFalse(selectStub.called)
+      }
+    })
+
+    it('should accept the token in the x-provider-admin-token header', async () => {
+      uut.config = { ...uut.config, ipfsProviderAdminToken: ADMIN_TOKEN, freezeProvider: false }
+
+      const selectStub = sandbox.stub(uut.adapters.bch, 'selectProvider').resolves(true)
+      ctx.request.body = { provider: 'selected provider id' }
+
+      await uut.postProvider(ctx)
+
+      assert.equal(ctx.status, 200)
+      assert.equal(ctx.body.success, true)
+      assert.isTrue(selectStub.calledOnceWith('selected provider id'))
+    })
+
+    it('should accept the token as an Authorization Bearer header', async () => {
+      uut.config = { ...uut.config, ipfsProviderAdminToken: ADMIN_TOKEN, freezeProvider: false }
+      delete ctx.request.header['x-provider-admin-token']
+      ctx.request.header.authorization = `Bearer ${ADMIN_TOKEN}`
+
+      const selectStub = sandbox.stub(uut.adapters.bch, 'selectProvider').resolves(true)
+      ctx.request.body = { provider: 'selected provider id' }
+
+      await uut.postProvider(ctx)
+
+      assert.equal(ctx.status, 200)
+      assert.equal(ctx.body.success, true)
+      assert.isTrue(selectStub.calledOnceWith('selected provider id'))
+    })
+
+    it('should return 401 when no token is presented', async () => {
+      uut.config = { ...uut.config, ipfsProviderAdminToken: ADMIN_TOKEN, freezeProvider: false }
+      delete ctx.request.header['x-provider-admin-token']
+
+      const selectStub = sandbox.stub(uut.adapters.bch, 'selectProvider').resolves(true)
+      ctx.request.body = { provider: 'selected provider id' }
+
+      try {
+        await uut.postProvider(ctx)
+
+        assert.fail('Unexpected result')
+      } catch (err) {
+        assert.equal(err.status, 401)
+        assert.include(err.message, 'invalid or missing provider admin token')
+
+        // No state change on failure.
+        assert.isFalse(selectStub.called)
+      }
+    })
+
+    it('should return 401 when the token is wrong', async () => {
+      uut.config = { ...uut.config, ipfsProviderAdminToken: ADMIN_TOKEN, freezeProvider: false }
+      ctx.request.header['x-provider-admin-token'] = 'wrong-token'
+
+      const selectStub = sandbox.stub(uut.adapters.bch, 'selectProvider').resolves(true)
+      ctx.request.body = { provider: 'selected provider id' }
+
+      try {
+        await uut.postProvider(ctx)
+
+        assert.fail('Unexpected result')
+      } catch (err) {
+        assert.equal(err.status, 401)
+
+        // Same message as a missing token: no validity oracle.
+        assert.include(err.message, 'invalid or missing provider admin token')
+        assert.isFalse(selectStub.called)
+      }
+    })
+
     it('should return 422 status on arbitrary error', async () => {
       try {
         uut.config.freezeProvider = true
         ctx.request.body = {
-          providerId: 'selected provider id'
+          provider: 'selected provider id'
         }
 
         await uut.postProvider(ctx)
@@ -532,14 +647,15 @@ describe('#BCH-REST-Controller', () => {
     it('should return 200 status on success', async () => {
       uut.config.freezeProvider = false
       ctx.request.body = {
-        providerId: 'selected provider id'
+        provider: 'selected provider id'
       }
 
-      sandbox.stub(uut.adapters.bch, 'selectProvider').resolves(true)
+      const selectStub = sandbox.stub(uut.adapters.bch, 'selectProvider').resolves(true)
       await uut.postProvider(ctx)
 
       // Assert the expected HTTP response
       assert.equal(ctx.status, 200)
+      assert.isTrue(selectStub.calledOnceWith('selected provider id'))
     })
   })
 })
