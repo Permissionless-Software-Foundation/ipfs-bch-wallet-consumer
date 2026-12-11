@@ -5,6 +5,7 @@
 import wlogger from '../../../adapters/wlogger.js'
 import config from '../../../../config/index.js'
 import { validateTxidParam } from '../middleware/txid-validation.js'
+import { authorizeProviderSwitch } from '../middleware/provider-admin-auth.js'
 import { projectTx, txEtag, normalizeTxid } from '../../../use-cases/tx-projection.js'
 
 // Cache-Control for a confirmed tx that carries the (mutable) pin block: the tx
@@ -78,18 +79,45 @@ class BchRESTControllerLib {
 
   /**
    * @api {post} /bch/provider Provider
-   * @apiPermission public
+   * @apiPermission admin
    * @apiName Provider
    * @apiGroup REST BCH
    * @apiDescription Select a different BCH wallet service on the IPFS network,
    * for interacting with the BCH blockchain.
    *
+   * This route changes the provider for every user of the consumer, so it is
+   * latched shut unless the operator sets IPFS_PROVIDER_ADMIN_TOKEN. When the
+   * token is set, the caller must present it in the `x-provider-admin-token`
+   * header or as `Authorization: Bearer <token>`. The route is also refused
+   * when the selection is frozen by an environment variable.
+   *
+   * @apiHeader {String} [x-provider-admin-token] Provider admin token.
+   * @apiHeader {String} [Authorization] `Bearer <token>` alternative to the
+   * x-provider-admin-token header.
+   *
    * @apiExample Example usage:
-   * curl -H "Content-Type: application/json" -X POST -d '{ "provider": "QmXtHADckCmT6jodpAgn3TcDQWjC29gQd2fKKHDTpo8DJT" }' localhost:5001/bch/provider
+   * curl -H "Content-Type: application/json" -H "x-provider-admin-token: $IPFS_PROVIDER_ADMIN_TOKEN" -X POST -d '{ "provider": "QmXtHADckCmT6jodpAgn3TcDQWjC29gQd2fKKHDTpo8DJT" }' localhost:5001/bch/provider
+   *
+   * @apiSuccess {Boolean} success True when the provider was selected.
+   * @apiError (403) Forbidden Provider switching is disabled because
+   * IPFS_PROVIDER_ADMIN_TOKEN is not set, or the selection is frozen by an
+   * environment variable.
+   * @apiError (401) Unauthorized A token is required and the request did not
+   * present a matching one.
+   * @apiError (422) UnprocessableEntity Unknown/undiscovered provider ID.
    */
   async postProvider (ctx) {
     try {
-      const providerId = ctx.request.body.provider
+      // Auth first, and before any freeze check or state change: on a
+      // public/shared consumer this route must be unusable unless the
+      // operator explicitly unlocked it. Nothing is mutated on failure.
+      const auth = authorizeProviderSwitch(ctx, this.config.ipfsProviderAdminToken)
+      if (!auth.ok) {
+        ctx.throw(auth.status, auth.message)
+      }
+
+      const body = ctx.request.body || {}
+      const providerId = body.provider
 
       // Throw an error, if the provider has been set by an environment variable.
       if (this.config.freezeProvider) {
@@ -98,11 +126,9 @@ class BchRESTControllerLib {
 
       await this.adapters.bch.selectProvider(providerId)
 
-      const body = {
+      ctx.body = {
         success: true
       }
-
-      ctx.body = body
     } catch (err) {
       wlogger.error('Error in bch/controller.js/postProvider(): ')
       // ctx.throw(422, err.message)
