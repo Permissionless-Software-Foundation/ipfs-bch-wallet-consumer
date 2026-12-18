@@ -321,6 +321,32 @@ describe('#Validators', () => {
       assert.isTrue(result)
     })
 
+    it('should accept the canonical paymentTxid field', async () => {
+      const body = validBody()
+      body.paymentTxid = body.proofOfBurnTxid
+      delete body.proofOfBurnTxid
+      ctx.request.body = body
+
+      const result = await uut.ensurePinClaim(ctx)
+
+      assert.isTrue(result)
+    })
+
+    it('should throw a 422 naming both accepted keys when neither is provided', async () => {
+      const body = validBody()
+      delete body.proofOfBurnTxid
+      ctx.request.body = body
+
+      try {
+        await uut.ensurePinClaim(ctx)
+        assert.fail('Unexpected result')
+      } catch (err) {
+        assert.equal(err.status, 422)
+        assert.include(err.message, 'paymentTxid')
+        assert.include(err.message, 'proofOfBurnTxid')
+      }
+    })
+
     it('should throw a 422 error for an invalid pin-claim body', async () => {
       ctx.request.body = { ...validBody(), proofOfBurnTxid: 'short' }
 

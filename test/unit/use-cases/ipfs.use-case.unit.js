@@ -319,6 +319,19 @@ describe('#ipfs-use-cases', () => {
       assert.notProperty(result, 'status')
     })
 
+    it('should pass an echoed proofOfBurnTxid through to the controller', async () => {
+      const txid = 'be4b63156c93f58ed311d403d9f756deda9abbc81d0fef8fbe5d769538b4261c'
+      sandbox.stub(uut.adapters.ipfsFiles, 'pinClaim').resolves({
+        success: true,
+        message: 'Pin claimed',
+        proofOfBurnTxid: txid
+      })
+
+      const result = await uut.pinClaim({ paymentTxid: txid })
+
+      assert.equal(result.proofOfBurnTxid, txid)
+    })
+
     it('should handle error ', async () => {
       try {
         sandbox.stub(uut.adapters.ipfsFiles, 'pinClaim').throws(new Error('test error'))

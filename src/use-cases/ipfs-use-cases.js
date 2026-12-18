@@ -536,9 +536,9 @@ class IpfsUseCases {
     return err
   }
 
-  // Relay a Pin Claim to the selected ipfs-file-pin-service. The payload passes
-  // through untouched: `proofOfBurnTxid` is the pin-service wire key and, per
-  // PS010 v2, holds the BCH payment txid for the pin.
+  // Relay a Pin Claim to the selected ipfs-file-pin-service. The adapter
+  // accepts `paymentTxid` (PS010 v2 canonical) or legacy `proofOfBurnTxid`
+  // and sends the frozen `proofOfBurnTxid` wire key to the pin-service.
   async pinClaim (inObj = {}) {
     try {
       // Throw an error if ipfs-bch-wallet-consumer can not communicate with the ipfs-file-pin-service.
@@ -556,6 +556,12 @@ class IpfsUseCases {
       }
       if (metadata.status !== undefined) {
         outObj.status = metadata.status
+      }
+      if (metadata.proofOfBurnTxid !== undefined) {
+        outObj.proofOfBurnTxid = metadata.proofOfBurnTxid
+      }
+      if (metadata.paymentTxid !== undefined) {
+        outObj.paymentTxid = metadata.paymentTxid
       }
 
       return outObj
