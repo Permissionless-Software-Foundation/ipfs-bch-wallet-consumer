@@ -10,7 +10,7 @@
 // Legacy proof-of-burn txids are also 64-hex, so this is backward compatible.
 const TXID_REGEX = /^[0-9a-fA-F]{64}$/
 
-// Required string fields relayed to the pin-service. `proofOfBurnTxid` is
+// Required string fields relayed to the pin-service. The payment reference is
 // validated separately because it must also look like a txid.
 const REQUIRED_STRINGS = ['cid', 'claimTxid', 'filename', 'address']
 
@@ -20,15 +20,17 @@ export function validatePinClaimBody (body) {
     throw badRequest('Request body must be a JSON object.')
   }
 
-  const { proofOfBurnTxid } = body
+  // `paymentTxid` is the PS010 v2 canonical input name. `proofOfBurnTxid` is
+  // accepted as a legacy alias; the pin-service wire key stays the latter.
+  const paymentTxid = body.paymentTxid || body.proofOfBurnTxid
 
   if (
-    !proofOfBurnTxid ||
-    typeof proofOfBurnTxid !== 'string' ||
-    !TXID_REGEX.test(proofOfBurnTxid)
+    !paymentTxid ||
+    typeof paymentTxid !== 'string' ||
+    !TXID_REGEX.test(paymentTxid)
   ) {
     throw badRequest(
-      'proofOfBurnTxid must be a 64-character hex transaction ID.'
+      'paymentTxid (or legacy proofOfBurnTxid) must be a 64-character hex transaction ID.'
     )
   }
 

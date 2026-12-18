@@ -490,10 +490,13 @@ class IpfsFilesAdapter {
   // Relay a Pin Claim to the selected ipfs-file-pin-service over the IPFS
   // JSON-RPC.
   //
-  // PS010 v2 changed the *meaning* of `proofOfBurnTxid` to "the BCH payment
-  // txid that paid for this pin", but the pin-service kept the historical
-  // wire key (see its entities/pin.js). Do not rename it here: the service
-  // still validates and stores the incoming field as `proofOfBurnTxid`.
+  // PS010 v2 canonical name for the BCH payment that paid for a pin is
+  // `paymentTxid`. Callers may send either `paymentTxid` (canonical) or the
+  // legacy `proofOfBurnTxid`. The pin-service, however, validates and stores
+  // the field under its frozen wire/DB key `proofOfBurnTxid` (see its
+  // entities/pin.js), so the outgoing RPC payload must keep that key. This
+  // adapter normalizes both accepted input names into `paymentTxid` and sends
+  // it as `proofOfBurnTxid` over the wire.
   async pinClaim (inObj = {}) {
     try {
       // Throw an error if this IPFS node has not yet made a connection to a
@@ -504,13 +507,18 @@ class IpfsFilesAdapter {
         throw new Error('No IPFS File Provider Service is available yet. Try again in a few seconds.')
       }
 
-      const { proofOfBurnTxid, cid, claimTxid, filename, address } = inObj
+      const paymentTxid = inObj.paymentTxid || inObj.proofOfBurnTxid
+      if (!paymentTxid) {
+        throw new Error('pinClaim() requires either paymentTxid (canonical) or proofOfBurnTxid (legacy) input.')
+      }
+
+      const { cid, claimTxid, filename, address } = inObj
 
       const rpcData = {
         endpoint: 'pinClaim',
-        // Unchanged wire key. Per PS010 v2 this holds the BCH payment txid,
+        // Frozen wire key. Per PS010 v2 this holds the BCH payment txid,
         // not a PSF-token proof-of-burn txid.
-        proofOfBurnTxid,
+        proofOfBurnTxid: paymentTxid,
         cid,
         claimTxid,
         filename,

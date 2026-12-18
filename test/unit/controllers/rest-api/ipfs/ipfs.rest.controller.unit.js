@@ -600,7 +600,8 @@ describe('#IPFS REST API', () => {
         assert.fail('Unexpected result')
       } catch (err) {
         assert.equal(err.status, 422)
-        assert.include(err.message, 'proofOfBurnTxid must be a 64-character hex transaction ID')
+        assert.include(err.message, 'paymentTxid')
+        assert.include(err.message, 'proofOfBurnTxid')
         assert.isFalse(useCaseStub.called)
       }
     })
@@ -618,9 +619,80 @@ describe('#IPFS REST API', () => {
         assert.fail('Unexpected result')
       } catch (err) {
         assert.equal(err.status, 422)
-        assert.include(err.message, 'proofOfBurnTxid must be a 64-character hex transaction ID')
+        assert.include(err.message, 'paymentTxid')
+        assert.include(err.message, 'proofOfBurnTxid')
         assert.isFalse(useCaseStub.called)
       }
+    })
+
+    it('should accept canonical paymentTxid and pass it normalized to the use case', async () => {
+      const paymentTxid = 'be4b63156c93f58ed311d403d9f756deda9abbc81d0fef8fbe5d769538b4261c'
+      const useCaseStub = sandbox.stub(uut.useCases.ipfs, 'pinClaim').resolves({
+        success: true,
+        message: 'Pinned new file'
+      })
+
+      const body = validBody()
+      delete body.proofOfBurnTxid
+      body.paymentTxid = paymentTxid
+      ctx.request.body = body
+
+      await uut.pinClaim(ctx)
+
+      assert.equal(ctx.status, 200)
+      assert.isTrue(useCaseStub.calledOnce)
+      assert.equal(useCaseStub.firstCall.args[0].paymentTxid, paymentTxid)
+    })
+
+    it('should normalize legacy proofOfBurnTxid to paymentTxid for the use case', async () => {
+      const paymentTxid = validBody().proofOfBurnTxid
+      const useCaseStub = sandbox.stub(uut.useCases.ipfs, 'pinClaim').resolves({
+        success: true,
+        message: 'Pinned new file'
+      })
+
+      ctx.request.body = validBody()
+
+      await uut.pinClaim(ctx)
+
+      assert.equal(ctx.status, 200)
+      assert.isTrue(useCaseStub.calledOnce)
+      assert.equal(useCaseStub.firstCall.args[0].paymentTxid, paymentTxid)
+    })
+
+    it('should surface a 422 when neither paymentTxid nor proofOfBurnTxid is provided', async () => {
+      const useCaseStub = sandbox.stub(uut.useCases.ipfs, 'pinClaim').resolves({ success: true })
+
+      const body = validBody()
+      delete body.proofOfBurnTxid
+      ctx.request.body = body
+
+      try {
+        await uut.pinClaim(ctx)
+        assert.fail('Unexpected result')
+      } catch (err) {
+        assert.equal(err.status, 422)
+        assert.include(err.message, 'paymentTxid')
+        assert.include(err.message, 'proofOfBurnTxid')
+        assert.isFalse(useCaseStub.called)
+      }
+    })
+
+    it('should expose paymentTxid alongside proofOfBurnTxid when the service echoes it', async () => {
+      const paymentTxid = validBody().proofOfBurnTxid
+      sandbox.stub(uut.useCases.ipfs, 'pinClaim').resolves({
+        success: true,
+        message: 'Pinned new file',
+        proofOfBurnTxid: paymentTxid
+      })
+
+      ctx.request.body = validBody()
+
+      await uut.pinClaim(ctx)
+
+      assert.equal(ctx.status, 200)
+      assert.equal(ctx.body.proofOfBurnTxid, paymentTxid)
+      assert.equal(ctx.body.paymentTxid, paymentTxid)
     })
 
     it('should reject a non-object body before relaying (C-6)', async () => {
